@@ -12,6 +12,8 @@ use std::hash::{Hash, Hasher};
 use std::{cmp::Ordering, sync::Arc, sync::atomic};
 
 mod drift;
+#[doc(hidden)]
+pub mod managed;
 mod merge_memory_pool;
 mod peak_recording;
 mod pool;

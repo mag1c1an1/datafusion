@@ -3,7 +3,9 @@
 // SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use crate::{
-    config::SessionConfig, memory_pool::MemoryPool, registry::FunctionRegistry,
+    config::SessionConfig,
+    memory_pool::{MemoryPool, managed::QueryMemoryContext},
+    registry::FunctionRegistry,
     runtime_env::RuntimeEnv,
 };
 use datafusion_common::{Result, internal_datafusion_err, plan_datafusion_err};
@@ -53,6 +55,9 @@ pub struct TaskContext {
     window_functions: HashMap<String, Arc<WindowUDF>>,
     /// Runtime environment associated with this task context
     runtime: Arc<RuntimeEnv>,
+    /// Query capacity for allocation-owned accounting; `None` keeps every
+    /// operator on [`MemoryPool`] accounting only.
+    query_memory: Option<Arc<QueryMemoryContext>>,
 }
 
 impl Default for TaskContext {
@@ -69,6 +74,7 @@ impl Default for TaskContext {
             aggregate_functions: HashMap::new(),
             window_functions: HashMap::new(),
             runtime,
+            query_memory: None,
         }
     }
 }
@@ -90,7 +96,8 @@ impl TaskContext {
         window_functions: HashMap<String, Arc<WindowUDF>>,
         runtime: Arc<RuntimeEnv>,
     ) -> Self {
-        Self {
+        let query_memory = session_config.new_query_memory();
+        let context = Self {
             session_id,
             task_id,
             session_config,
@@ -99,6 +106,11 @@ impl TaskContext {
             aggregate_functions,
             window_functions,
             runtime,
+            query_memory: None,
+        };
+        match query_memory {
+            Some(query_memory) => context.with_query_memory(query_memory),
+            None => context,
         }
     }
 
@@ -118,6 +130,10 @@ impl TaskContext {
     }
 
     /// Return the [`MemoryPool`] associated with this [TaskContext]
+    ///
+    /// When this task has a [`QueryMemoryContext`], this is that query's view
+    /// of the node's canonical pool, so legacy and managed state share one
+    /// budget.
     pub fn memory_pool(&self) -> &Arc<dyn MemoryPool> {
         &self.runtime.memory_pool
     }
@@ -143,15 +159,28 @@ impl TaskContext {
         &self.window_functions
     }
 
-    /// Update the [`SessionConfig`]
+    /// Update the [`SessionConfig`].
+    ///
+    /// A managed-memory opt-in starts a fresh query for this context; otherwise
+    /// an explicitly attached query is preserved.
     pub fn with_session_config(mut self, session_config: SessionConfig) -> Self {
+        let query_memory = session_config.new_query_memory();
         self.session_config = session_config;
-        self
+        match query_memory {
+            Some(query_memory) => self.with_query_memory(query_memory),
+            None => self,
+        }
     }
 
     /// Update the [`RuntimeEnv`]
+    ///
+    /// When this task has a [`QueryMemoryContext`], its memory pool is the
+    /// canonical pool view for that query, even if `runtime` was built with a
+    /// different one. This keeps builder order irrelevant:
+    /// [`Self::with_runtime`] and [`Self::with_query_memory`] produce the same
+    /// budget in either order.
     pub fn with_runtime(mut self, runtime: Arc<RuntimeEnv>) -> Self {
-        self.runtime = runtime;
+        self.runtime = self.budgeted_runtime(runtime);
         self
     }
 
@@ -159,6 +188,53 @@ impl TaskContext {
     pub fn with_task_id(mut self, task_id: String) -> Self {
         self.task_id = Some(task_id);
         self
+    }
+
+    /// Returns the query capacity operators may allocate managed state from.
+    ///
+    /// # Public Only for Internal Use:
+    ///
+    /// This is not a public API and is for internal use only; see [API policy] for details.
+    ///
+    /// [API policy]: https://datafusion.apache.org/contributor-guide/api-health.html#internal-public-apis
+    #[doc(hidden)]
+    pub fn query_memory(&self) -> Option<&Arc<QueryMemoryContext>> {
+        self.query_memory.as_ref()
+    }
+
+    /// Lets operators that support it allocate managed state from `query_memory`
+    /// instead of charging that state to the [`MemoryPool`].
+    ///
+    /// The query memory also determines the shared pool policy: this method
+    /// clones the current [`RuntimeEnv`] with its memory pool replaced by
+    /// `query_memory`'s canonical pool view. All queries that share a node's
+    /// budget must be built with a runtime using that node's
+    /// [`NodeMemoryManager::memory_pool`](crate::memory_pool::managed::NodeMemoryManager::memory_pool),
+    /// so legacy and managed accounting never split across pools.
+    ///
+    /// # Public Only for Internal Use:
+    ///
+    /// This is not a public API and is for internal use only; see [API policy] for details.
+    ///
+    /// [API policy]: https://datafusion.apache.org/contributor-guide/api-health.html#internal-public-apis
+    #[doc(hidden)]
+    pub fn with_query_memory(mut self, query_memory: Arc<QueryMemoryContext>) -> Self {
+        self.query_memory = Some(query_memory);
+        let runtime = self.budgeted_runtime(Arc::clone(&self.runtime));
+        self.runtime = runtime;
+        self
+    }
+
+    /// Returns `runtime` with its memory pool replaced by the query's canonical
+    /// pool view when query memory is enabled.
+    fn budgeted_runtime(&self, runtime: Arc<RuntimeEnv>) -> Arc<RuntimeEnv> {
+        let Some(query) = self.query_memory.as_ref() else {
+            return runtime;
+        };
+        Arc::new(RuntimeEnv {
+            memory_pool: query.memory_pool(),
+            ..runtime.as_ref().clone()
+        })
     }
 }
 

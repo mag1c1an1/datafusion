@@ -10,6 +10,8 @@ use datafusion_common::{
     extensions::Extensions,
 };
 
+use crate::memory_pool::managed::{NodeMemoryManager, QueryMemoryContext};
+
 /// Configuration options for [`SessionContext`].
 ///
 /// Can be passed to [`SessionContext::new_with_config`] to customize the configuration of DataFusion.
@@ -96,6 +98,12 @@ impl Default for SessionConfig {
             extensions: Extensions::new(),
         }
     }
+}
+
+#[derive(Debug)]
+struct ManagedMemoryConfig {
+    node: Arc<NodeMemoryManager>,
+    query_max: usize,
 }
 
 impl SessionConfig {
@@ -682,6 +690,45 @@ impl SessionConfig {
         T: Send + Sync + 'static,
     {
         self.extensions.get_arc::<T>()
+    }
+
+    /// Enables allocation-owned accounting for new query task contexts.
+    ///
+    /// Each execution gets its own managed-state limit of `query_max` bytes.
+    /// All operators and partitions in that execution share the same query,
+    /// while managed grants and legacy reservations share `node`'s memory pool.
+    /// Planning and cloning session configuration do not register queries.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use datafusion_common::managed_memory::GlobalBackend;
+    /// use datafusion_execution::config::SessionConfig;
+    /// use datafusion_execution::memory_pool::{GreedyMemoryPool, managed::NodeMemoryManager};
+    ///
+    /// let node = Arc::new(NodeMemoryManager::new(
+    ///     Arc::new(GreedyMemoryPool::new(1024 * 1024)),
+    ///     Arc::new(GlobalBackend),
+    /// ));
+    /// let config = SessionConfig::new().with_managed_memory(node, 64 * 1024);
+    /// ```
+    ///
+    /// # Public Only for Internal Use:
+    ///
+    /// This is not a public API and is for internal use only; see [API policy] for details.
+    ///
+    /// [API policy]: https://datafusion.apache.org/contributor-guide/api-health.html#internal-public-apis
+    #[doc(hidden)]
+    pub fn with_managed_memory(
+        self,
+        node: Arc<NodeMemoryManager>,
+        query_max: usize,
+    ) -> Self {
+        self.with_extension(Arc::new(ManagedMemoryConfig { node, query_max }))
+    }
+
+    pub(crate) fn new_query_memory(&self) -> Option<Arc<QueryMemoryContext>> {
+        self.get_extension::<ManagedMemoryConfig>()
+            .map(|config| Arc::new(config.node.register_query(config.query_max)))
     }
 
     /// Change the extension of type `T` in place, and return what `f` returns.

@@ -23,9 +23,10 @@ use crate::logical_expr::{
     Expr, JoinType, LogicalPlan, LogicalPlanBuilder, LogicalPlanBuilderOptions,
     Partitioning, TableType, col, ident,
 };
+use crate::physical_plan::common::collect;
 use crate::physical_plan::{
-    ExecutionPlan, SendableRecordBatchStream, collect, collect_partitioned,
-    execute_stream, execute_stream_partitioned,
+    ExecutionPlan, SendableRecordBatchStream, collect_partitioned, execute_stream,
+    execute_stream_partitioned,
 };
 use crate::prelude::SessionContext;
 use std::borrow::Cow;
@@ -44,6 +45,7 @@ use datafusion_common::{
     TableReference, UnnestOptions, exec_err, internal_datafusion_err, not_impl_err,
     plan_datafusion_err, plan_err, unqualified_field_not_found,
 };
+use datafusion_execution::memory_pool::managed::QueryMemoryExecution;
 use datafusion_expr::expr_rewriter::{normalize_col, normalize_cols};
 use datafusion_expr::select_expr::SelectExpr;
 use datafusion_expr::utils::{columnize_expr, find_aggregate_exprs};
@@ -1732,9 +1734,7 @@ impl DataFrame {
     /// # }
     /// ```
     pub async fn collect(self) -> Result<Vec<RecordBatch>> {
-        let task_ctx = Arc::new(self.task_ctx());
-        let plan = self.create_physical_plan().await?;
-        collect(plan, task_ctx).await
+        collect(self.execute_stream().await?).await
     }
 
     /// Execute the `DataFrame` and print the results to the console.
@@ -1829,6 +1829,14 @@ impl DataFrame {
         TaskContext::from(self.session_state.as_ref())
     }
 
+    fn execution_context(&self) -> (Arc<TaskContext>, Option<QueryMemoryExecution>) {
+        let context = Arc::new(self.task_ctx());
+        let execution = context
+            .query_memory()
+            .map(|query| QueryMemoryExecution::new(Arc::clone(query)));
+        (context, execution)
+    }
+
     /// Executes this DataFrame and returns a stream over a single partition
     ///
     /// See [Self::collect] to buffer the `RecordBatch`es in memory.
@@ -1853,9 +1861,13 @@ impl DataFrame {
     /// Dropping the stream will abort the execution of the query, and free up
     /// any allocated resources
     pub async fn execute_stream(self) -> Result<SendableRecordBatchStream> {
-        let task_ctx = Arc::new(self.task_ctx());
+        let (task_ctx, execution) = self.execution_context();
         let plan = self.create_physical_plan().await?;
-        execute_stream(plan, task_ctx)
+        let stream = execute_stream(plan, task_ctx)?;
+        Ok(match execution {
+            Some(execution) => execution.wrap_stream(stream),
+            None => stream,
+        })
     }
 
     /// Executes this DataFrame and collects all results into a vector of vector of RecordBatch
@@ -1876,7 +1888,7 @@ impl DataFrame {
     /// # }
     /// ```
     pub async fn collect_partitioned(self) -> Result<Vec<Vec<RecordBatch>>> {
-        let task_ctx = Arc::new(self.task_ctx());
+        let (task_ctx, _execution) = self.execution_context();
         let plan = self.create_physical_plan().await?;
         collect_partitioned(plan, task_ctx).await
     }
@@ -1904,9 +1916,13 @@ impl DataFrame {
     pub async fn execute_stream_partitioned(
         self,
     ) -> Result<Vec<SendableRecordBatchStream>> {
-        let task_ctx = Arc::new(self.task_ctx());
+        let (task_ctx, execution) = self.execution_context();
         let plan = self.create_physical_plan().await?;
-        execute_stream_partitioned(plan, task_ctx)
+        let streams = execute_stream_partitioned(plan, task_ctx)?;
+        Ok(match execution {
+            Some(execution) => execution.wrap_streams(streams),
+            None => streams,
+        })
     }
 
     /// Returns the `DFSchema` describing the output of this DataFrame.
@@ -2673,7 +2689,7 @@ impl DataFrame {
             // The schema is consistent with the output
             let plan = self.create_physical_plan().await?;
             let schema = plan.schema();
-            let task_ctx = Arc::new(self.task_ctx());
+            let (task_ctx, _execution) = self.execution_context();
             let partitions = collect_partitioned(plan, task_ctx).await?;
             let mem_table = MemTable::try_new(schema, partitions)?;
             context.read_table(Arc::new(mem_table))
