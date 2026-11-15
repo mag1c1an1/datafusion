@@ -38,6 +38,8 @@ pub mod format;
 pub mod hash_utils;
 pub mod heap_size;
 pub mod instant;
+#[doc(hidden)]
+pub mod managed_memory;
 pub mod metadata;
 pub mod nested_struct;
 mod null_equality;
