@@ -12,6 +12,7 @@ use arrow::compute::prep_null_mask_filter;
 use arrow::datatypes::SchemaRef;
 use arrow::downcast_dictionary_array;
 use arrow::record_batch::RecordBatch;
+use datafusion_common::managed_memory::LedgerAllocator;
 use datafusion_common::utils::compact_dictionary;
 use datafusion_common::{Result, internal_err};
 use datafusion_execution::memory_pool::proxy::VecAllocExt;
@@ -236,37 +237,52 @@ impl<AggrMode> AggregateHashTable<AggrMode> {
         accumulator_phase: AccumulatorPhase,
     ) -> Result<()> {
         let evaluated_batch = self.evaluate_batch(batch)?;
-        let accumulator_metrics = Arc::clone(&self.aggregate_accumulator_metrics);
-        let group_by_metrics = self.group_by_metrics.clone();
-        let state = self.state.building_mut();
-
         for group_values in &evaluated_batch.grouping_set_args {
-            group_by_metrics.time_group_key_preparation(|| {
-                state
-                    .group_values
-                    .intern(group_values, &mut state.batch_group_indices)
-            })?;
-
-            // Register groups from the full input. Each filtered aggregate compacts
-            // this row-aligned vector independently immediately before its update.
-            let group_indices = &state.batch_group_indices;
-            let total_num_groups = state.group_values.len();
-            group_by_metrics.time_aggregation(|| {
-                for (idx, (acc, values)) in state
-                    .accumulators
-                    .iter_mut()
-                    .zip(evaluated_batch.accumulator_args.iter())
-                    .enumerate()
-                {
-                    accumulator_metrics.time(idx, accumulator_phase, || {
-                        aggregate_fn(acc, values, group_indices, total_num_groups)
-                    })?;
-                }
-                Ok::<(), datafusion_common::DataFusionError>(())
-            })?;
+            self.intern_groups(group_values)?;
+            self.aggregate_interned_groups(
+                &evaluated_batch.accumulator_args,
+                aggregate_fn,
+                accumulator_phase,
+            )?;
         }
 
         Ok(())
+    }
+
+    pub(super) fn intern_groups(&mut self, group_values: &[ArrayRef]) -> Result<()> {
+        let state = self.state.building_mut();
+        self.group_by_metrics.time_group_key_preparation(|| {
+            state
+                .group_values
+                .intern(group_values, &mut state.batch_group_indices)
+        })
+    }
+
+    pub(super) fn aggregate_interned_groups(
+        &mut self,
+        accumulator_args: &[CompactedAccumulatorArgs],
+        aggregate_fn: AggregateBatchFn,
+        accumulator_phase: AccumulatorPhase,
+    ) -> Result<()> {
+        let state = self.state.building_mut();
+        // Each filtered aggregate compacts the row-aligned group IDs independently.
+        let group_indices = &state.batch_group_indices;
+        let total_num_groups = state.group_values.len();
+        self.group_by_metrics.time_aggregation(|| {
+            for (idx, (acc, values)) in state
+                .accumulators
+                .iter_mut()
+                .zip(accumulator_args)
+                .enumerate()
+            {
+                self.aggregate_accumulator_metrics.time(
+                    idx,
+                    accumulator_phase,
+                    || aggregate_fn(acc, values, group_indices, total_num_groups),
+                )?;
+            }
+            Ok(())
+        })
     }
 
     /// Materializes the full output once, then returns it downstream incrementally
@@ -297,21 +313,31 @@ impl<AggrMode> AggregateHashTable<AggrMode> {
                     // Accumulator output consumes internal state. Materialize all
                     // groups once, then slice the materialized batch on later polls.
                     let emit_to = EmitTo::All;
-                    let columns = self.group_by_metrics.time_emitting(|| {
-                        let mut columns = state.group_values.emit(emit_to)?;
-                        for (idx, acc) in state.accumulators.iter_mut().enumerate() {
-                            columns.extend(accumulator_metrics.time(
-                                idx,
-                                accumulator_phase,
-                                || materialize_accumulator_fn(acc, emit_to),
-                            )?);
-                        }
-                        Ok::<_, datafusion_common::DataFusionError>(columns)
-                    })?;
+                    let (columns, managed_bytes) =
+                        self.group_by_metrics.time_emitting(|| {
+                            let mut columns = state.group_values.emit(emit_to)?;
+                            let mut managed_bytes = 0;
+                            for (idx, acc) in state.accumulators.iter_mut().enumerate() {
+                                let acc_columns = accumulator_metrics.time(
+                                    idx,
+                                    accumulator_phase,
+                                    || materialize_accumulator_fn(acc, emit_to),
+                                )?;
+                                if acc.managed {
+                                    managed_bytes += data_buffer_bytes(&acc_columns);
+                                }
+                                columns.extend(acc_columns);
+                            }
+                            Ok::<_, datafusion_common::DataFusionError>((
+                                columns,
+                                managed_bytes,
+                            ))
+                        })?;
 
                     let batch = RecordBatch::try_new(output_schema, columns)?;
                     debug_assert!(batch.num_rows() > 0);
                     MaterializedAggregateOutput::new(batch)
+                        .with_managed_bytes(managed_bytes)
                 }
                 AggregateHashTableState::OutputtingMaterialized(output) => output,
                 AggregateHashTableState::Done => return Ok(None),
@@ -356,6 +382,43 @@ impl<AggrMode> AggregateHashTable<AggrMode> {
         self.state.building().group_values.len()
     }
 
+    /// Offers `allocator` to every accumulator for its per-group state,
+    /// returning whether any accepted. Call before aggregating any input.
+    ///
+    /// State an accumulator accepts is charged to the allocator's ledger, so
+    /// [`Self::memory_size`] no longer reports it.
+    pub(in crate::aggregates) fn use_allocator(
+        &mut self,
+        allocator: &LedgerAllocator,
+    ) -> bool {
+        let mut any = false;
+        for acc in &mut self.state.building_mut().accumulators {
+            acc.managed = acc.accumulator.try_use_allocator(allocator);
+            any |= acc.managed;
+        }
+        any
+    }
+
+    /// Discards every interned key. Only valid while no group has accumulator
+    /// state, i.e. when a refused reservation interned the table's first keys.
+    pub(super) fn discard_unaggregated_groups(&mut self) {
+        let state = self.state.building_mut();
+        state.group_values.clear_shrink(0);
+        state.batch_group_indices.clear();
+    }
+
+    /// Reserves managed state for the actual interned groups without changing
+    /// accumulator lengths or aggregate values.
+    pub(super) fn try_reserve_groups(&mut self) -> Result<()> {
+        let state = self.state.building_mut();
+        let total_num_groups = state.group_values.len();
+        state
+            .accumulators
+            .iter_mut()
+            .filter(|acc| acc.managed)
+            .try_for_each(|acc| acc.accumulator.try_reserve_groups(total_num_groups))
+    }
+
     /// Takes every intermediate aggregate state and resets the table so it can
     /// continue accumulating raw input.
     ///
@@ -364,6 +427,17 @@ impl<AggrMode> AggregateHashTable<AggrMode> {
     /// spilling without finalizing the same group more than once.
     pub(in crate::aggregates) fn take_state_batch(
         &mut self,
+    ) -> Result<Option<RecordBatch>> {
+        self.take_state_batch_for_groups(self.building_group_count())
+    }
+
+    /// Takes the states of the first `num_groups` groups and resets the table.
+    ///
+    /// Keys interned after that prefix have no accumulator state yet: managed
+    /// reservation failed before their input was applied, so discard those keys.
+    pub(in crate::aggregates) fn take_state_batch_for_groups(
+        &mut self,
+        num_groups: usize,
     ) -> Result<Option<RecordBatch>> {
         let state_schema = Arc::clone(&self.state_schema);
         let accumulator_metrics = Arc::clone(&self.aggregate_accumulator_metrics);
@@ -375,6 +449,11 @@ impl<AggrMode> AggregateHashTable<AggrMode> {
 
         let output = group_by_metrics.time_emitting(|| {
             let mut output = state.group_values.emit(EmitTo::All)?;
+            for column in &mut output {
+                if column.len() != num_groups {
+                    *column = column.slice(0, num_groups);
+                }
+            }
             for (idx, acc) in state.accumulators.iter_mut().enumerate() {
                 output.extend(accumulator_metrics.time(
                     idx,
@@ -527,6 +606,9 @@ pub(super) struct HashAggregateAccumulator {
     /// Accumulator state for all groups for one aggregate expression.
     accumulator: Box<dyn GroupsAccumulator>,
 
+    /// Whether `accumulator` accepted a managed allocator for its state.
+    managed: bool,
+
     /// Optional internal metrics owned by this aggregate expression.
     submetrics: Arc<dyn AggregateMetrics>,
 }
@@ -565,6 +647,33 @@ pub(super) struct CompactedAccumulatorArgs {
     pub(super) arguments: Vec<ArrayRef>,
     /// Original row-aligned selection used only to compact the matching group IDs.
     pub(super) selection: Option<BooleanArray>,
+}
+
+impl CompactedAccumulatorArgs {
+    /// Returns the arguments for input rows `offset..offset + len`.
+    pub(super) fn slice(&self, offset: usize, len: usize) -> Self {
+        let Some(selection) = &self.selection else {
+            return Self {
+                arguments: self
+                    .arguments
+                    .iter()
+                    .map(|argument| argument.slice(offset, len))
+                    .collect(),
+                selection: None,
+            };
+        };
+        let selected_before = selection.slice(0, offset).true_count();
+        let selection = selection.slice(offset, len);
+        let selected = selection.true_count();
+        Self {
+            arguments: self
+                .arguments
+                .iter()
+                .map(|argument| argument.slice(selected_before, selected))
+                .collect(),
+            selection: Some(selection),
+        }
+    }
 }
 
 /// Evaluated aggregate arguments that preserve one output row per input row.
@@ -636,11 +745,22 @@ pub(super) enum AggregateHashTableState {
 pub(super) struct MaterializedAggregateOutput {
     batch: RecordBatch,
     offset: usize,
+    /// Bytes of `batch` charged to a managed ledger instead of [`Self::memory_size`].
+    managed_bytes: usize,
 }
 
 impl MaterializedAggregateOutput {
     pub(super) fn new(batch: RecordBatch) -> Self {
-        Self { batch, offset: 0 }
+        Self {
+            batch,
+            offset: 0,
+            managed_bytes: 0,
+        }
+    }
+
+    pub(super) fn with_managed_bytes(mut self, managed_bytes: usize) -> Self {
+        self.managed_bytes = managed_bytes;
+        self
     }
 
     pub(super) fn next_batch(
@@ -663,8 +783,24 @@ impl MaterializedAggregateOutput {
     }
 
     pub(super) fn memory_size(&self) -> usize {
-        self.batch.get_array_memory_size()
+        self.batch
+            .get_array_memory_size()
+            .saturating_sub(self.managed_bytes)
     }
+}
+
+/// Bytes of the data buffers (not null buffers) of `columns`, as counted by
+/// [`Array::get_array_memory_size`].
+///
+/// A managed accumulator keeps exactly its per-group values in managed memory,
+/// and those become the data buffers of the arrays it emits; their validity
+/// comes from unmanaged state.
+fn data_buffer_bytes(columns: &[ArrayRef]) -> usize {
+    columns
+        .iter()
+        .flat_map(|column| column.to_data().buffers().to_vec())
+        .map(|buffer| buffer.capacity())
+        .sum()
 }
 
 /// Gives each dictionary column of an emitted slice only the values its rows
@@ -747,6 +883,7 @@ impl HashAggregateAccumulator {
             arguments,
             filter,
             accumulator,
+            managed: false,
             submetrics,
         }
     }
@@ -993,6 +1130,47 @@ mod tests {
             compact_group_indices(&group_indices[..5], &with_nulls),
             Some(vec![0, 3])
         );
+    }
+
+    #[test]
+    fn compacted_args_slice_by_input_rows() {
+        let selection = BooleanArray::from(vec![
+            Some(true),
+            None,
+            Some(false),
+            Some(true),
+            Some(true),
+        ]);
+        let args = CompactedAccumulatorArgs {
+            arguments: vec![Arc::new(Int64Array::from(vec![10, 30, 40]))],
+            selection: Some(selection),
+        };
+        let selected = |offset, len| {
+            let sliced = args.slice(offset, len);
+            let values = sliced.arguments[0].as_any().downcast_ref::<Int64Array>();
+            (
+                values.unwrap().values().to_vec(),
+                sliced.selection.unwrap().len(),
+            )
+        };
+        assert_eq!(selected(0, 2), (vec![10], 2));
+        assert_eq!(selected(1, 2), (vec![], 2));
+        assert_eq!(selected(2, 3), (vec![30, 40], 3));
+
+        let unfiltered = CompactedAccumulatorArgs {
+            arguments: vec![Arc::new(Int64Array::from(vec![1, 2, 3, 4]))],
+            selection: None,
+        };
+        let sliced = unfiltered.slice(1, 2);
+        assert_eq!(
+            sliced.arguments[0]
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap()
+                .values(),
+            &[2, 3]
+        );
+        assert!(sliced.selection.is_none());
     }
 
     #[test]

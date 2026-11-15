@@ -12,6 +12,7 @@ use std::sync::Arc;
 use arrow::datatypes::SchemaRef;
 use arrow::record_batch::RecordBatch;
 use datafusion_common::{DataFusionError, Result, assert_ne_or_internal_err};
+use datafusion_execution::memory_pool::managed::LocalLease;
 use datafusion_execution::memory_pool::{MemoryConsumer, MemoryReservation};
 use datafusion_execution::{TaskContext, TryEmitter, async_try_stream};
 use futures::stream::StreamExt;
@@ -72,6 +73,11 @@ use crate::stream::{ObservedStream, RecordBatchStreamAdapter};
 ///    evaluates the final result.
 ///    - [`ClusteredFinalAggregateStream`](super::clustered_final_stream::ClusteredFinalAggregateStream) is reused for the streaming aggregation.
 ///
+/// Managed accumulators reserve capacity for the actual interned groups before
+/// updating each grouping set. A refusal spills only groups with accumulated
+/// state and retries the current grouping set without repeating earlier updates.
+/// Rows that do not fit even in an empty table are aggregated in smaller slices.
+///
 /// # Optimization: DISTINCT LIMIT Soft Limit
 ///
 /// When the input has only one partition or the input is already partitioned,
@@ -121,7 +127,13 @@ struct Aggregating {
     hash_table: AggregateHashTable<SingleMarker>,
     /// `None` if spilling is not supported by the configured `DiskManager`.
     spill_context: Option<Box<AggregateSpill>>,
+    /// Query capacity for accumulator state charged to the managed ledger
+    /// instead of the stream's reservation; `None` if no accumulator uses it.
+    managed_lease: Option<LocalLease>,
 }
+
+/// Granularity at which a partition's managed lease draws query capacity.
+const MANAGED_LEASE_QUANTUM: usize = 64 * 1024;
 
 struct Outputting {
     /// Hash table that has switched to output mode; final aggregate values are
@@ -165,13 +177,19 @@ impl SingleHashAggregateStream {
             AggregateMode::Partial,
         )?);
 
-        let hash_table = AggregateHashTable::<SingleMarker>::new(
+        let mut hash_table = AggregateHashTable::<SingleMarker>::new(
             agg,
             partition,
             Arc::clone(&schema),
             Arc::clone(&state_schema),
             batch_size,
         )?;
+        let managed_lease = context.query_memory().and_then(|query| {
+            let lease = query.new_lease(MANAGED_LEASE_QUANTUM);
+            hash_table
+                .use_allocator(&lease.allocator())
+                .then_some(lease)
+        });
 
         let can_spill = context.runtime_env().disk_manager.tmp_files_enabled();
         let spill_context = if can_spill {
@@ -208,6 +226,7 @@ impl SingleHashAggregateStream {
                 input,
                 hash_table,
                 spill_context,
+                managed_lease,
             }),
         })
     }
@@ -317,6 +336,54 @@ impl Aggregating {
         self.spill_context.as_ref().is_some_and(|s| s.has_spills())
     }
 
+    /// Spills only groups with accumulated state, discarding any keys interned
+    /// by a grouping set whose managed reservation was refused.
+    fn spill(
+        hash_table: &mut AggregateHashTable<SingleMarker>,
+        spill_context: Option<&mut AggregateSpill>,
+        reservation: &MemoryReservation,
+        aggregated_groups: usize,
+        oom: DataFusionError,
+    ) -> Result<()> {
+        let Some(spill_context) = spill_context else {
+            return Err(oom.context(
+                "Single hash aggregate cannot spill because temporary files are not enabled in the DiskManager",
+            ));
+        };
+        assert_ne_or_internal_err!(
+            aggregated_groups,
+            0,
+            "Single hash aggregate ran out of memory with no aggregated groups"
+        );
+        spill_context
+            .sort_and_spill(hash_table.take_state_batch_for_groups(aggregated_groups)?)?;
+        reservation
+            .try_resize(hash_table.memory_size())
+            .map_err(|e| e.context("Decreasing allocation after spilling should succeed"))
+    }
+
+    fn aggregate_batch(
+        &mut self,
+        batch: &RecordBatch,
+        reservation: &MemoryReservation,
+    ) -> Result<()> {
+        if self.managed_lease.is_none() {
+            return self.hash_table.aggregate_batch(batch);
+        }
+        self.hash_table.aggregate_batch_managed(
+            batch,
+            |hash_table, aggregated_groups, oom| {
+                Self::spill(
+                    hash_table,
+                    self.spill_context.as_deref_mut(),
+                    reservation,
+                    aggregated_groups,
+                    oom,
+                )
+            },
+        )
+    }
+
     /// See the "Optimization: DISTINCT LIMIT Soft Limit" section in
     /// [`SingleHashAggregateStream`] for details.
     fn hit_soft_group_limit(&self, context: &SingleHashAggregateContext) -> bool {
@@ -337,29 +404,19 @@ impl Aggregating {
 
         while let Some(batch) = self.input.next().await.transpose()? {
             let _timer = elapsed_compute.timer();
-            self.hash_table.aggregate_batch(&batch)?;
+            self.aggregate_batch(&batch, reservation)?;
 
             match reservation.try_resize(self.reservation_size()) {
                 Ok(()) => {}
                 Err(oom @ DataFusionError::ResourcesExhausted(_)) => {
-                    let Some(spill_context) = self.spill_context.as_mut() else {
-                        return Err(oom.context(
-                            "Single hash aggregate cannot spill because temporary files are not enabled in the DiskManager",
-                        ));
-                    };
-                    assert_ne_or_internal_err!(
-                        self.hash_table.building_group_count(),
-                        0,
-                        "Single hash aggregate ran out of memory with no aggregated groups"
-                    );
-                    spill_context.sort_and_spill(self.hash_table.take_state_batch()?)?;
-                    reservation
-                        .try_resize(self.hash_table.memory_size())
-                        .map_err(|e| {
-                            e.context(
-                                "Decreasing allocation after spilling should succeed",
-                            )
-                        })?;
+                    let aggregated_groups = self.hash_table.building_group_count();
+                    Self::spill(
+                        &mut self.hash_table,
+                        self.spill_context.as_deref_mut(),
+                        reservation,
+                        aggregated_groups,
+                        oom,
+                    )?;
                     continue;
                 }
                 Err(e) => return Err(e),
@@ -449,5 +506,471 @@ impl Outputting {
             timer.done();
             emitter.emit(batch).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::alloc::{AllocError, Allocator, Global, Layout};
+    use std::ptr::NonNull;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use arrow::array::{AsArray, BooleanArray, Int64Array};
+    use arrow::datatypes::{DataType, Field, Int64Type, Schema};
+    use datafusion_common::managed_memory::ManagedBackend;
+    use datafusion_common::{ScalarValue, assert_contains};
+    use datafusion_execution::config::SessionConfig;
+    use datafusion_execution::disk_manager::{DiskManagerBuilder, DiskManagerMode};
+    use datafusion_execution::memory_pool::managed::{
+        NodeMemoryManager, QueryMemoryContext,
+    };
+    use datafusion_execution::memory_pool::{
+        GreedyMemoryPool, MemoryPool, PeakRecordingPool,
+    };
+    use datafusion_execution::runtime_env::RuntimeEnvBuilder;
+    use datafusion_functions_aggregate::sum::sum_udaf;
+    use datafusion_physical_expr::aggregate::AggregateExprBuilder;
+
+    use super::*;
+    use crate::ExecutionPlan;
+    use crate::common::collect;
+    use crate::expressions::{col, lit};
+    use crate::test::TestMemoryExec;
+    use crate::{aggregates::PhysicalGroupBy, metrics::MetricValue};
+
+    const GROUPS: i64 = 3000;
+
+    /// Counts live backing bytes independently of the ledger under test.
+    #[derive(Debug, Default)]
+    struct CountingBackend {
+        live: AtomicUsize,
+    }
+
+    // SAFETY: delegates to `Global`; `charge` depends only on `layout`.
+    unsafe impl ManagedBackend for CountingBackend {
+        fn charge(&self, layout: Layout) -> Option<usize> {
+            Some(layout.pad_to_align().size())
+        }
+
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            let block = Global.allocate(layout)?;
+            self.live.fetch_add(layout.size(), Ordering::SeqCst);
+            Ok(block)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            self.live.fetch_sub(layout.size(), Ordering::SeqCst);
+            // SAFETY: forwarded from the caller's contract.
+            unsafe { Global.deallocate(ptr, layout) }
+        }
+    }
+
+    /// `SELECT key, SUM(value) ... GROUP BY key` over 4000 rows and 3000 keys.
+    fn sum_by_key() -> Result<Arc<AggregateExec>> {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("key", DataType::Int64, false),
+            Field::new("value", DataType::Int64, false),
+        ]));
+        let batches = (0..4)
+            .map(|batch| {
+                let rows = (batch * 1000)..(batch + 1) * 1000;
+                RecordBatch::try_new(
+                    Arc::clone(&schema),
+                    vec![
+                        Arc::new(Int64Array::from_iter_values(
+                            rows.clone().map(|row| row * 7919 % GROUPS),
+                        )),
+                        Arc::new(Int64Array::from_iter_values(rows)),
+                    ],
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        sum_batches_by_key(batches, schema)
+    }
+
+    fn sum_batches_by_key(
+        batches: Vec<RecordBatch>,
+        schema: SchemaRef,
+    ) -> Result<Arc<AggregateExec>> {
+        let input = TestMemoryExec::try_new(&[batches], Arc::clone(&schema), None)?;
+        Ok(Arc::new(AggregateExec::try_new(
+            AggregateMode::Single,
+            PhysicalGroupBy::new_single(vec![(col("key", &schema)?, "key".to_string())]),
+            vec![Arc::new(
+                AggregateExprBuilder::new(sum_udaf(), vec![col("value", &schema)?])
+                    .schema(Arc::clone(&schema))
+                    .alias("sum")
+                    .build()?,
+            )],
+            vec![None],
+            Arc::new(input),
+            schema,
+        )?))
+    }
+
+    /// Canonical pool for a node: large enough for one low-cardinality
+    /// aggregation, so managed refusals come from the query budget.
+    fn recording_pool() -> Arc<PeakRecordingPool> {
+        Arc::new(PeakRecordingPool::new(Arc::new(GreedyMemoryPool::new(
+            1 << 20,
+        ))))
+    }
+
+    fn task_context(
+        pool: Arc<PeakRecordingPool>,
+        query: Option<&Arc<QueryMemoryContext>>,
+        can_spill: bool,
+    ) -> Result<Arc<TaskContext>> {
+        let mut runtime = RuntimeEnvBuilder::new().with_memory_pool(pool);
+        if !can_spill {
+            runtime = runtime.with_disk_manager_builder(
+                DiskManagerBuilder::default().with_mode(DiskManagerMode::Disabled),
+            );
+        }
+        let mut context = TaskContext::default()
+            .with_session_config(SessionConfig::new().with_batch_size(1000))
+            .with_runtime(runtime.build_arc()?);
+        if let Some(query) = query {
+            context = context.with_query_memory(Arc::clone(query));
+        }
+        Ok(Arc::new(context))
+    }
+
+    fn sorted_sums(batches: &[RecordBatch]) -> Vec<(i64, i64)> {
+        let mut sums: Vec<_> = batches
+            .iter()
+            .flat_map(|batch| {
+                let keys = batch.column(0).as_primitive::<Int64Type>();
+                let sums = batch.column(1).as_primitive::<Int64Type>();
+                keys.values()
+                    .iter()
+                    .copied()
+                    .zip(sums.values().iter().copied())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        sums.sort_unstable();
+        sums
+    }
+
+    fn spill_count(exec: &AggregateExec) -> usize {
+        exec.metrics()
+            .unwrap()
+            .sum(|metric| matches!(metric.value(), MetricValue::SpillCount(_)))
+            .map_or(0, |count| count.as_usize())
+    }
+
+    async fn unmanaged_baseline(exec: &Arc<AggregateExec>) -> Result<Vec<(i64, i64)>> {
+        let pool = recording_pool();
+        let context = task_context(Arc::clone(&pool), None, true)?;
+        let batches = collect(Arc::clone(exec).execute(0, context)?).await?;
+        assert_eq!(sorted_sums(&batches).len(), GROUPS as usize);
+        Ok(sorted_sums(&batches))
+    }
+
+    #[tokio::test]
+    async fn managed_sum_matches_and_releases_after_output_drops() -> Result<()> {
+        let exec = sum_by_key()?;
+        let expected = unmanaged_baseline(&exec).await?;
+
+        let pool = recording_pool();
+        let backend = Arc::new(CountingBackend::default());
+        let node = NodeMemoryManager::new(
+            Arc::clone(&pool) as Arc<dyn MemoryPool>,
+            Arc::clone(&backend) as _,
+        );
+        let query = Arc::new(node.register_query(1 << 20));
+        let context = task_context(Arc::clone(&pool), Some(&query), true)?;
+        let batches = collect(Arc::clone(&exec).execute(0, context)?).await?;
+
+        assert_eq!(sorted_sums(&batches), expected);
+        assert_eq!(spill_count(&exec), 0);
+        // The output still references the managed group values.
+        assert!(node.charged() >= GROUPS as usize * 8);
+        assert_eq!(backend.live.load(Ordering::SeqCst), node.charged());
+        // Managed grants are charged to the canonical pool exactly once, and
+        // the stream released its idle lease capacity when it finished.
+        assert_eq!(node.reserved(), query.granted());
+        assert_eq!(node.charged(), node.reserved());
+        assert_eq!(pool.reserved(), node.charged());
+
+        drop(batches);
+        assert_eq!(node.charged(), 0);
+        assert_eq!(backend.live.load(Ordering::SeqCst), 0);
+        drop(query);
+        assert_eq!((node.charged(), node.reserved()), (0, 0));
+        assert_eq!(pool.reserved(), 0);
+        Ok(())
+    }
+
+    /// Snapshots total pool usage and managed grants while output is retained.
+    async fn reserved_while_outputting(
+        exec: &Arc<AggregateExec>,
+        pool: Arc<PeakRecordingPool>,
+        query: Option<&Arc<QueryMemoryContext>>,
+    ) -> Result<(usize, usize)> {
+        let context = task_context(Arc::clone(&pool), query, true)?;
+        let mut stream = Arc::clone(exec).execute(0, context)?;
+        assert!(stream.next().await.transpose()?.is_some());
+        Ok((pool.reserved(), query.map_or(0, |query| query.granted())))
+    }
+
+    #[tokio::test]
+    async fn output_reservation_excludes_managed_values() -> Result<()> {
+        let exec = sum_by_key()?;
+        let unmanaged_pool = recording_pool();
+        let (unmanaged, _) =
+            reserved_while_outputting(&exec, unmanaged_pool, None).await?;
+
+        let pool = recording_pool();
+        let node = NodeMemoryManager::new(
+            Arc::clone(&pool) as Arc<dyn MemoryPool>,
+            Arc::new(CountingBackend::default()),
+        );
+        let query = Arc::new(node.register_query(1 << 20));
+        let (managed, granted) =
+            reserved_while_outputting(&exec, Arc::clone(&pool), Some(&query)).await?;
+
+        // `pool.reserved()` covers the managed grant plus the stream's legacy
+        // output reservation. Subtracting the grant exactly once leaves only
+        // what the output charges directly, so managed values are not counted
+        // twice.
+        assert!(managed >= granted, "managed {managed}, granted {granted}");
+        let managed_legacy = managed - granted;
+        assert!(granted >= GROUPS as usize * 8);
+        assert!(
+            unmanaged >= managed_legacy + GROUPS as usize * 8,
+            "unmanaged {unmanaged}, managed legacy {managed_legacy}, grant {granted}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn managed_refusal_spills_and_retries_the_batch() -> Result<()> {
+        let exec = sum_by_key()?;
+        let expected = unmanaged_baseline(&exec).await?;
+
+        // The shared pool is generous; the query budget is too small for 3000
+        // sums at once, so managed admission is refused mid-input.
+        let pool = recording_pool();
+        let backend = Arc::new(CountingBackend::default());
+        let node = NodeMemoryManager::new(
+            Arc::clone(&pool) as Arc<dyn MemoryPool>,
+            Arc::clone(&backend) as _,
+        );
+        let query = Arc::new(node.register_query(24 * 1024));
+        let context = task_context(Arc::clone(&pool), Some(&query), true)?;
+        let batches = collect(Arc::clone(&exec).execute(0, context)?).await?;
+
+        assert_eq!(sorted_sums(&batches), expected);
+        assert!(spill_count(&exec) > 0, "the managed refusal did not spill");
+
+        drop((batches, query));
+        assert_eq!((node.charged(), node.reserved()), (0, 0));
+        assert_eq!(backend.live.load(Ordering::SeqCst), 0);
+        assert_eq!(pool.reserved(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn managed_batch_larger_than_the_budget_is_split_and_spilled() -> Result<()> {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("key", DataType::Int64, false),
+            Field::new("value", DataType::Int64, false),
+        ]));
+        let batch = RecordBatch::try_new(
+            Arc::clone(&schema),
+            vec![
+                Arc::new(Int64Array::from_iter_values(0..8192)),
+                Arc::new(Int64Array::from_iter_values((0..8192).map(|v| v * 3))),
+            ],
+        )?;
+        let exec = sum_batches_by_key(vec![batch], schema)?;
+
+        // 8192 sums need 64KB, twice the query budget, before any group exists.
+        let pool = recording_pool();
+        let backend = Arc::new(CountingBackend::default());
+        let node = NodeMemoryManager::new(
+            Arc::clone(&pool) as Arc<dyn MemoryPool>,
+            Arc::clone(&backend) as _,
+        );
+        let query = Arc::new(node.register_query(32 * 1024));
+        let context = task_context(Arc::clone(&pool), Some(&query), true)?;
+        let batches = collect(Arc::clone(&exec).execute(0, context)?).await?;
+
+        let expected: Vec<_> = (0..8192).map(|key| (key, key * 3)).collect();
+        assert_eq!(sorted_sums(&batches), expected);
+        assert!(spill_count(&exec) > 0);
+
+        drop((batches, query));
+        assert_eq!((node.charged(), node.reserved()), (0, 0));
+        assert_eq!(backend.live.load(Ordering::SeqCst), 0);
+        assert_eq!(pool.reserved(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn managed_refusal_without_spilling_is_a_resources_error() -> Result<()> {
+        let exec = sum_by_key()?;
+        let pool = recording_pool();
+        let backend = Arc::new(CountingBackend::default());
+        let node = NodeMemoryManager::new(
+            Arc::clone(&pool) as Arc<dyn MemoryPool>,
+            Arc::clone(&backend) as _,
+        );
+        let query = Arc::new(node.register_query(24 * 1024));
+        let context = task_context(Arc::clone(&pool), Some(&query), false)?;
+
+        let err = collect(Arc::clone(&exec).execute(0, context)?)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err.find_root(), DataFusionError::ResourcesExhausted(_)),
+            "{err}"
+        );
+        assert_contains!(err.to_string(), "query limit exceeded");
+        assert_contains!(err.to_string(), "cannot spill");
+
+        drop(query);
+        assert_eq!((node.charged(), node.reserved()), (0, 0));
+        assert_eq!(backend.live.load(Ordering::SeqCst), 0);
+        assert_eq!(pool.reserved(), 0);
+        Ok(())
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn managed_low_cardinality_batches_fit_without_spilling(
+        #[values(false, true)] can_spill: bool,
+    ) -> Result<()> {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("key", DataType::Int64, false),
+            Field::new("value", DataType::Int64, false),
+        ]));
+        let input = (0..2)
+            .map(|batch| {
+                RecordBatch::try_new(
+                    Arc::clone(&schema),
+                    vec![
+                        Arc::new(Int64Array::from(vec![7; 8192])),
+                        Arc::new(Int64Array::from_iter_values(
+                            (batch * 8192)..((batch + 1) * 8192),
+                        )),
+                    ],
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let exec = sum_batches_by_key(input, schema)?;
+        let pool = recording_pool();
+        let backend = Arc::new(CountingBackend::default());
+        let node = NodeMemoryManager::new(
+            Arc::clone(&pool) as Arc<dyn MemoryPool>,
+            Arc::clone(&backend) as _,
+        );
+        let query = Arc::new(node.register_query(32 * 1024));
+        let context = task_context(Arc::clone(&pool), Some(&query), can_spill)?;
+        let batches = collect(exec.execute(0, context)?).await?;
+
+        assert_eq!(sorted_sums(&batches), vec![(7, (0..16384).sum())]);
+        assert_eq!(spill_count(&exec), 0);
+        drop((batches, query));
+        assert_eq!((node.charged(), node.reserved()), (0, 0));
+        assert_eq!(backend.live.load(Ordering::SeqCst), 0);
+        assert_eq!(pool.reserved(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn managed_grouping_set_refusal_does_not_repeat_updates() -> Result<()> {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("key", DataType::Int64, false),
+            Field::new("value", DataType::Int64, false),
+            Field::new("include", DataType::Boolean, false),
+        ]));
+        let input = (1..=2)
+            .map(|factor| {
+                RecordBatch::try_new(
+                    Arc::clone(&schema),
+                    vec![
+                        Arc::new(Int64Array::from_iter_values(0..1000)),
+                        Arc::new(Int64Array::from_iter_values(
+                            (1..=1000).map(|value| factor * value),
+                        )),
+                        Arc::new(BooleanArray::from(
+                            (0..1000).map(|key| key % 2 == 0).collect::<Vec<_>>(),
+                        )),
+                    ],
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let input = TestMemoryExec::try_new(&[input], Arc::clone(&schema), None)?;
+        let group_by = PhysicalGroupBy::new(
+            vec![(col("key", &schema)?, "key".to_string())],
+            vec![(lit(ScalarValue::Int64(None)), "key".to_string())],
+            vec![vec![false], vec![true]],
+            true,
+        );
+        let aggregates = ["sum", "filtered_sum"]
+            .into_iter()
+            .map(|alias| {
+                AggregateExprBuilder::new(sum_udaf(), vec![col("value", &schema)?])
+                    .schema(Arc::clone(&schema))
+                    .alias(alias)
+                    .build()
+                    .map(Arc::new)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let exec = Arc::new(AggregateExec::try_new(
+            AggregateMode::Single,
+            group_by,
+            aggregates,
+            vec![None, Some(col("include", &schema)?)],
+            Arc::new(input),
+            schema,
+        )?);
+
+        // The first accumulator can grow 1000 -> 1001 sums for the grand-total
+        // group while the second still holds 1000, but the second cannot: both
+        // old states and the replacement must stay charged.
+        let pool = recording_pool();
+        let backend = Arc::new(CountingBackend::default());
+        let node = NodeMemoryManager::new(
+            Arc::clone(&pool) as Arc<dyn MemoryPool>,
+            Arc::clone(&backend) as _,
+        );
+        let query = Arc::new(node.register_query((1000 + 1000 + 1001) * 8));
+        let context = task_context(Arc::clone(&pool), Some(&query), true)?;
+        let batches = collect(exec.execute(0, context)?).await?;
+        let mut actual = batches
+            .iter()
+            .flat_map(|batch| {
+                let keys = batch.column(0).as_primitive::<Int64Type>();
+                let sums = batch
+                    .column(batch.num_columns() - 2)
+                    .as_primitive::<Int64Type>();
+                let filtered = batch
+                    .column(batch.num_columns() - 1)
+                    .as_primitive::<Int64Type>();
+                keys.iter()
+                    .zip(sums.iter())
+                    .zip(filtered.iter())
+                    .map(|((key, sum), filtered)| (key, sum, filtered))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        actual.sort_unstable();
+        let mut expected = vec![(None, Some(1_501_500), Some(750_000))];
+        expected.extend((0..1000).map(|key| {
+            let sum = 3 * (key + 1);
+            (Some(key), Some(sum), (key % 2 == 0).then_some(sum))
+        }));
+        assert_eq!(actual, expected);
+        assert!(spill_count(&exec) > 0);
+
+        drop((batches, query));
+        assert_eq!((node.charged(), node.reserved()), (0, 0));
+        assert_eq!(backend.live.load(Ordering::SeqCst), 0);
+        assert_eq!(pool.reserved(), 0);
+        Ok(())
     }
 }
