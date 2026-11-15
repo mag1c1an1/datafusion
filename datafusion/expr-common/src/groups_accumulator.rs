@@ -5,6 +5,7 @@
 //! Vectorized [`GroupsAccumulator`]
 
 use arrow::array::{ArrayRef, BooleanArray};
+use datafusion_common::managed_memory::LedgerAllocator;
 use datafusion_common::{Result, exec_err, not_impl_err, utils::split_vec_min_alloc};
 use std::sync::Arc;
 
@@ -184,6 +185,40 @@ pub trait GroupsAccumulator: Send + std::any::Any {
     /// used; replacing metrics after use is unsupported. The default preserves
     /// compatibility for accumulators without internal submetrics.
     fn set_metrics(&mut self, _metrics: Arc<dyn AggregateMetrics>) {}
+
+    /// Offers `allocator` for this accumulator's per-group state, returning
+    /// `true` if the accumulator accepts it.
+    ///
+    /// Call this before the accumulator is used. Once accepted, state
+    /// allocated through `allocator` is charged to its ledger rather than
+    /// reported by [`Self::size`], and growth that the ledger refuses fails
+    /// with [`DataFusionError::ResourcesExhausted`]. Call
+    /// [`Self::try_reserve_groups`] before each batch so that a refusal happens
+    /// before any state changes. The default declines.
+    ///
+    /// # Public Only for Internal Use:
+    ///
+    /// This is not a public API and is for internal use only; see [API policy] for details.
+    ///
+    /// [API policy]: https://datafusion.apache.org/contributor-guide/api-health.html#internal-public-apis
+    /// [`DataFusionError::ResourcesExhausted`]: datafusion_common::DataFusionError::ResourcesExhausted
+    #[doc(hidden)]
+    fn try_use_allocator(&mut self, _allocator: &LedgerAllocator) -> bool {
+        false
+    }
+
+    /// Reserves managed state for `total_num_groups` groups. On error no
+    /// state has changed. The default does nothing.
+    ///
+    /// # Public Only for Internal Use:
+    ///
+    /// This is not a public API and is for internal use only; see [API policy] for details.
+    ///
+    /// [API policy]: https://datafusion.apache.org/contributor-guide/api-health.html#internal-public-apis
+    #[doc(hidden)]
+    fn try_reserve_groups(&mut self, _total_num_groups: usize) -> Result<()> {
+        Ok(())
+    }
 
     /// Updates the accumulator's state from its arguments, encoded as
     /// a vector of [`ArrayRef`]s.
