@@ -124,7 +124,7 @@ mod tests {
                         "hi={hi} boundary={boundary} lo={lo}"
                     );
 
-                    let bound = (usize::BITS - (hi - lo).leading_zeros()) as usize;
+                    let bound = (hi - lo).bit_width() as usize;
                     assert!(
                         probes.get() <= bound,
                         "hi={hi} boundary={boundary} lo={lo}: {} probes > {bound}",

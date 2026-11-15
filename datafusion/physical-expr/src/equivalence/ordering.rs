@@ -163,8 +163,8 @@ impl OrderingEquivalenceClass {
         for (outer_idx, ordering) in other.iter().enumerate() {
             let base = outer_idx * n_ordering;
             // Use the cross product index:
-            for idx in base..(base + n_ordering) {
-                self.orderings[idx].extend(ordering.iter().cloned());
+            for target in &mut self.orderings[base..base + n_ordering] {
+                target.extend(ordering.iter().cloned());
             }
         }
         self

@@ -502,25 +502,23 @@ fn executable_exists(name: &OsStr) -> bool {
 
 fn executable_in(directory: &Path, name: &OsStr) -> bool {
     let candidate = directory.join(name);
-    if is_executable_file(&candidate) {
-        return true;
-    }
+    is_executable_file(&candidate) || executable_with_pathext(&candidate, name)
+}
 
-    #[cfg(windows)]
-    {
-        if Path::new(name).extension().is_some() {
-            return false;
-        }
-        let extensions = env::var_os("PATHEXT")
-            .unwrap_or_else(|| OsString::from(".COM;.EXE;.BAT;.CMD"));
-        return extensions.to_string_lossy().split(';').any(|extension| {
-            is_executable_file(
-                &candidate.with_extension(extension.trim_start_matches('.')),
-            )
-        });
+#[cfg(windows)]
+fn executable_with_pathext(candidate: &Path, name: &OsStr) -> bool {
+    if Path::new(name).extension().is_some() {
+        return false;
     }
+    let extensions =
+        env::var_os("PATHEXT").unwrap_or_else(|| OsString::from(".COM;.EXE;.BAT;.CMD"));
+    extensions.to_string_lossy().split(';').any(|extension| {
+        is_executable_file(&candidate.with_extension(extension.trim_start_matches('.')))
+    })
+}
 
-    #[cfg(not(windows))]
+#[cfg(not(windows))]
+fn executable_with_pathext(_candidate: &Path, _name: &OsStr) -> bool {
     false
 }
 

@@ -748,8 +748,8 @@ impl CaseBody {
         // since all then results have the same data type, we can choose any one as the
         // return data type except for the null.
         let mut data_type = DataType::Null;
-        for i in 0..self.when_then_expr.len() {
-            data_type = self.when_then_expr[i].1.data_type(input_schema)?;
+        for (_, then_expr) in &self.when_then_expr {
+            data_type = then_expr.data_type(input_schema)?;
             if !data_type.equals_datatype(&DataType::Null) {
                 break;
             }
