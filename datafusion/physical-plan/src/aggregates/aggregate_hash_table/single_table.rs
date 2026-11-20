@@ -121,7 +121,7 @@ impl AggregateHashTable<SingleMarker> {
         if num_rows <= 1 {
             return Err(oom);
         }
-        self.discard_unaggregated_groups();
+        self.discard_unaggregated_groups()?;
         let mid = num_rows / 2;
         for (offset, len) in [(0, mid), (mid, num_rows - mid)] {
             let group_values = group_values

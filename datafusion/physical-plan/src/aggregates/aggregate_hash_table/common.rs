@@ -399,12 +399,20 @@ impl<AggrMode> AggregateHashTable<AggrMode> {
         any
     }
 
-    /// Discards every interned key. Only valid while no group has accumulator
-    /// state, i.e. when a refused reservation interned the table's first keys.
-    pub(super) fn discard_unaggregated_groups(&mut self) {
+    /// Discards every interned key and the managed capacity reserved for them.
+    /// Only valid while no group has accumulator state, i.e. when a refused
+    /// reservation interned the table's first keys.
+    pub(super) fn discard_unaggregated_groups(&mut self) -> Result<()> {
         let state = self.state.building_mut();
         state.group_values.clear_shrink(0);
         state.batch_group_indices.clear();
+        // Accumulators reserved before the refused one keep that capacity,
+        // which would otherwise stay charged while smaller slices are retried.
+        // Taking their empty state frees it.
+        for acc in state.accumulators.iter_mut().filter(|acc| acc.managed) {
+            acc.state(EmitTo::All)?;
+        }
+        Ok(())
     }
 
     /// Reserves managed state for the actual interned groups without changing
