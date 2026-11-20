@@ -118,10 +118,14 @@ impl ManagedFixture {
     fn new(pool_limit: usize) -> Self {
         let pool = Arc::new(GreedyMemoryPool::new(pool_limit));
         let backend = Arc::new(CountingBackend::default());
-        let node = Arc::new(NodeMemoryManager::new(
-            Arc::clone(&pool) as Arc<dyn MemoryPool>,
-            Arc::clone(&backend) as Arc<dyn ManagedBackend>,
-        ));
+        // Lease floors must fit the small query budgets used here.
+        let node = Arc::new(
+            NodeMemoryManager::new(
+                Arc::clone(&pool) as Arc<dyn MemoryPool>,
+                Arc::clone(&backend) as Arc<dyn ManagedBackend>,
+            )
+            .with_lease_quantum(1024),
+        );
         Self {
             pool,
             node,

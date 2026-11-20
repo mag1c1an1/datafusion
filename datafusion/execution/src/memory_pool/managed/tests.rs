@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 use arrow::array::Int64Array;
-use datafusion_common::managed_memory::{GlobalBackend, ManagedBackend, ManagedVec};
+use datafusion_common::managed_memory::{
+    Denial, GlobalBackend, ManagedBackend, ManagedVec,
+};
 use datafusion_common::{DataFusionError, assert_contains};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -288,6 +290,90 @@ fn lease_quantum_serves_small_allocations_locally() {
     v.try_reserve_exact(100).unwrap();
     assert_eq!(node.reserved(), 100);
     drop((v, lease, query));
+    assert_released(&audit, &node);
+}
+
+#[test]
+fn lease_floor_survives_reclaim_and_returns_on_retire() {
+    let (audit, node) = audited(4096);
+    let query = node.register_query(4096);
+    let lease = query.new_lease(0);
+    lease.try_reserve_floor(1024).unwrap();
+    assert_eq!((lease.capacity(), lease.used()), (1024, 0));
+    assert_eq!(query.granted(), 1024);
+
+    let mut v = ManagedVec::<u8>::new_in(lease.allocator());
+    v.try_reserve_exact(3000).unwrap();
+    assert_eq!(lease.capacity(), 3000);
+    drop(v);
+    // Idle capacity above the floor goes back; the floor stays.
+    assert_eq!(lease.release_unused(), 3000 - 1024);
+    assert_eq!((lease.capacity(), query.granted()), (1024, 1024));
+    assert_eq!(lease.release_unused(), 0);
+
+    drop(lease);
+    assert_eq!(query.granted(), 0);
+    drop(query);
+    assert_released(&audit, &node);
+}
+
+/// Without floors the busy lease could hold the whole grant, and the empty
+/// lease could not allocate even one byte to make progress.
+#[test]
+fn lease_floor_lets_an_empty_lease_allocate_while_a_sibling_holds_the_rest() {
+    let (audit, node) = audited(1 << 20);
+    let query = node.register_query(4096);
+    let busy = query.new_lease(0);
+    let empty = query.new_lease(0);
+    busy.try_reserve_floor(1024).unwrap();
+    empty.try_reserve_floor(1024).unwrap();
+
+    let mut held = ManagedVec::<u8>::new_in(busy.allocator());
+    held.try_reserve_exact(3072).unwrap();
+    assert_eq!(query.granted(), 4096);
+    // Reclaim cannot take the empty lease's floor to grow the busy one.
+    let err = held.try_reserve_exact(3073).unwrap_err().to_string();
+    assert_contains!(&err, "query limit exceeded");
+    assert_eq!(empty.capacity(), 1024);
+
+    let mut v = ManagedVec::<u8>::new_in(empty.allocator());
+    v.try_reserve_exact(1024).unwrap();
+    let mut beyond = ManagedVec::<u8>::new_in(empty.allocator());
+    beyond.try_reserve_exact(1).unwrap_err();
+
+    drop((v, beyond, held, busy, empty, query));
+    assert_released(&audit, &node);
+}
+
+#[test]
+fn lease_floor_beyond_the_query_grant_is_refused_up_front() {
+    let (audit, node) = audited(1 << 20);
+    let node = node.with_lease_quantum(1024);
+    let query = node.register_query(2048);
+    assert_eq!(query.lease_quantum(), 1024);
+    let leases: Vec<_> = (0..3).map(|_| query.new_lease(0)).collect();
+    leases[0].try_reserve_floor(1024).unwrap();
+    leases[1].try_reserve_floor(1024).unwrap();
+    let err = leases[2].try_reserve_floor(1024).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            Denial::QueryLimitExceeded {
+                requested: 1024,
+                ..
+            }
+        ),
+        "{err}"
+    );
+    assert_eq!((leases[2].capacity(), query.granted()), (0, 2048));
+    drop(leases);
+    assert_eq!(query.granted(), 0);
+
+    query.retire();
+    let late = query.new_lease(0);
+    let err = late.try_reserve_floor(1).unwrap_err();
+    assert!(matches!(err, Denial::QueryRetiring { .. }), "{err}");
+    drop((late, query));
     assert_released(&audit, &node);
 }
 

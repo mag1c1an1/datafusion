@@ -18,6 +18,9 @@ use parking_lot::Mutex;
 
 use crate::memory_pool::{MemoryConsumer, MemoryLimit, MemoryPool, MemoryReservation};
 
+/// Default for [`NodeMemoryManager::with_lease_quantum`].
+const DEFAULT_LEASE_QUANTUM: usize = 64 * 1024;
+
 /// Node-wide root of the managed ledger.
 ///
 /// # Public Only for Internal Use:
@@ -28,6 +31,7 @@ use crate::memory_pool::{MemoryConsumer, MemoryLimit, MemoryPool, MemoryReservat
 #[derive(Debug)]
 pub struct NodeMemoryManager {
     pub(super) inner: Arc<RootInner>,
+    lease_quantum: usize,
 }
 
 #[derive(Debug)]
@@ -63,7 +67,16 @@ impl NodeMemoryManager {
                 queries: Mutex::new(Vec::new()),
                 next_query_id: AtomicU64::new(0),
             }),
+            lease_quantum: DEFAULT_LEASE_QUANTUM,
         }
+    }
+
+    /// Sets the step in which operators' leases draw on their query, and the
+    /// floor each lease keeps; see [`QueryMemoryContext::lease_quantum`].
+    /// Applies to queries registered afterwards.
+    pub fn with_lease_quantum(mut self, lease_quantum: usize) -> Self {
+        self.lease_quantum = lease_quantum;
+        self
     }
 
     /// Returns the parent pool's advertised limit, or `usize::MAX` if unspecified.
@@ -86,6 +99,7 @@ impl NodeMemoryManager {
             id: self.inner.next_query_id.fetch_add(1, Ordering::Relaxed),
             max,
             root: Arc::clone(&self.inner),
+            lease_quantum: self.lease_quantum,
             state: Mutex::new(QueryState::default()),
             retiring: AtomicBool::new(false),
             retirement: Mutex::new(()),
@@ -172,6 +186,8 @@ pub struct QueryMemoryContext {
 struct QueryInner {
     id: u64,
     max: usize,
+    /// See [`QueryMemoryContext::lease_quantum`].
+    lease_quantum: usize,
     root: Arc<RootInner>,
     state: Mutex<QueryState>,
     retiring: AtomicBool,
@@ -193,6 +209,14 @@ impl QueryMemoryContext {
 
     pub fn granted(&self) -> usize {
         self.inner.state.lock().granted
+    }
+
+    /// Step in which an operator's lease should draw on this query, and the
+    /// floor it should keep with [`LocalLease::try_reserve_floor`], so that an
+    /// operator whose state is empty can always make progress, whatever
+    /// other leases hold.
+    pub fn lease_quantum(&self) -> usize {
+        self.inner.lease_quantum
     }
 
     pub(super) fn root(&self) -> &Arc<RootInner> {
@@ -336,6 +360,8 @@ struct LeaseInner {
 struct LeaseState {
     capacity: usize,
     used: usize,
+    /// Capacity reclaim leaves in place until the lease retires.
+    floor: usize,
     /// Set when the handle or query retires; freed charges then return immediately.
     retiring: bool,
 }
@@ -353,9 +379,34 @@ impl LocalLease {
         self.inner.state.lock().used
     }
 
-    /// Returns idle capacity to the query, returning the number of bytes released.
+    /// Returns idle capacity above the floor to the query, returning the
+    /// number of bytes released.
     pub fn release_unused(&self) -> usize {
         self.inner.release_idle()
+    }
+
+    /// Keeps at least `floor` bytes of capacity until this lease retires,
+    /// taking what it lacks from the query now. Reclaiming idle capacity never
+    /// takes the lease below its floor, so its owner can always allocate that
+    /// much, even while other leases hold the rest of the query's grant.
+    pub fn try_reserve_floor(&self, floor: usize) -> Result<(), Denial> {
+        let inner = &self.inner;
+        let mut state = inner.state.lock();
+        if state.retiring || inner.query.retiring.load(Ordering::Acquire) {
+            return Err(Denial::QueryRetiring {
+                query_id: inner.query.id,
+                requested: floor,
+            });
+        }
+        let deficit = floor.saturating_sub(state.capacity);
+        if deficit > 0 {
+            if let Err(denial) = inner.query.try_acquire(deficit) {
+                inner.acquire_after_refusal(denial, deficit)?;
+            }
+            state.capacity += deficit;
+        }
+        state.floor = state.floor.max(floor);
+        Ok(())
     }
 }
 
@@ -429,27 +480,33 @@ impl LeaseInner {
             };
             grown = match acquired {
                 Ok(grown) => grown,
-                // Only this query's idle capacity counts toward its own limit, so
-                // a query-limit refusal must not take capacity from other queries.
-                Err(Denial::QueryLimitExceeded { .. }) if deficit <= self.query.max => {
-                    self.query.reclaim_idle();
-                    self.query.try_acquire(deficit)?;
+                Err(denial) => {
+                    self.acquire_after_refusal(denial, deficit)?;
                     deficit
                 }
-                Err(Denial::PoolCapacityUnavailable { .. })
-                    if deficit <= self.query.max =>
-                {
-                    self.query.root.reclaim_idle();
-                    self.query.try_acquire(deficit)?;
-                    deficit
-                }
-                Err(denial) => return Err(denial),
             };
             state.capacity += grown;
         }
         state.used = used;
         self.query.root.charged.fetch_add(bytes, Ordering::SeqCst);
         Ok(grown)
+    }
+
+    /// Retries a refused acquisition of `bytes` once idle capacity has been
+    /// reclaimed, if reclaiming can help.
+    fn acquire_after_refusal(&self, denial: Denial, bytes: usize) -> Result<(), Denial> {
+        match denial {
+            // Only this query's idle capacity counts toward its own limit, so
+            // a query-limit refusal must not take capacity from other queries.
+            Denial::QueryLimitExceeded { .. } if bytes <= self.query.max => {
+                self.query.reclaim_idle();
+            }
+            Denial::PoolCapacityUnavailable { .. } if bytes <= self.query.max => {
+                self.query.root.reclaim_idle();
+            }
+            denial => return Err(denial),
+        }
+        self.query.try_acquire(bytes)
     }
 
     fn uncharge_locked(&self, state: &mut LeaseState, bytes: usize) {
@@ -467,8 +524,15 @@ impl LeaseInner {
         self.release_idle_locked(&mut state)
     }
 
+    /// Returns capacity above both what is used and the floor; a retiring
+    /// lease keeps no floor.
     fn release_idle_locked(&self, state: &mut LeaseState) -> usize {
-        let idle = state.capacity - state.used;
+        let keep = if state.retiring || self.query.retiring.load(Ordering::Acquire) {
+            state.used
+        } else {
+            state.used.max(state.floor)
+        };
+        let idle = state.capacity - keep;
         state.capacity -= idle;
         self.query.release(idle);
         idle

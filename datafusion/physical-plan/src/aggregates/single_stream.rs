@@ -132,9 +132,6 @@ struct Aggregating {
     managed_lease: Option<LocalLease>,
 }
 
-/// Granularity at which a partition's managed lease draws query capacity.
-const MANAGED_LEASE_QUANTUM: usize = 64 * 1024;
-
 struct Outputting {
     /// Hash table that has switched to output mode; final aggregate values are
     /// emitted from it incrementally.
@@ -184,12 +181,23 @@ impl SingleHashAggregateStream {
             Arc::clone(&state_schema),
             batch_size,
         )?;
-        let managed_lease = context.query_memory().and_then(|query| {
-            let lease = query.new_lease(MANAGED_LEASE_QUANTUM);
-            hash_table
-                .use_allocator(&lease.allocator())
-                .then_some(lease)
-        });
+        let managed_lease = match context.query_memory() {
+            Some(query) => {
+                let quantum = query.lease_quantum();
+                let lease = query.new_lease(quantum);
+                if hash_table.use_allocator(&lease.allocator()) {
+                    lease.try_reserve_floor(quantum).map_err(|denial| {
+                        DataFusionError::from(denial).context(format!(
+                            "Single hash aggregate cannot reserve its {quantum}-byte managed memory floor"
+                        ))
+                    })?;
+                    Some(lease)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
 
         let can_spill = context.runtime_env().disk_manager.tmp_files_enabled();
         let spill_context = if can_spill {
@@ -539,6 +547,8 @@ mod tests {
     use crate::{aggregates::PhysicalGroupBy, metrics::MetricValue};
 
     const GROUPS: i64 = 3000;
+    /// Keeps lease floors well below the small query budgets used here.
+    const TEST_LEASE_QUANTUM: usize = 1024;
 
     /// Counts live backing bytes independently of the ledger under test.
     #[derive(Debug, Default)]
@@ -678,7 +688,8 @@ mod tests {
         let node = NodeMemoryManager::new(
             Arc::clone(&pool) as Arc<dyn MemoryPool>,
             Arc::clone(&backend) as _,
-        );
+        )
+        .with_lease_quantum(TEST_LEASE_QUANTUM);
         let query = Arc::new(node.register_query(1 << 20));
         let context = task_context(Arc::clone(&pool), Some(&query), true)?;
         let batches = collect(Arc::clone(&exec).execute(0, context)?).await?;
@@ -726,7 +737,8 @@ mod tests {
         let node = NodeMemoryManager::new(
             Arc::clone(&pool) as Arc<dyn MemoryPool>,
             Arc::new(CountingBackend::default()),
-        );
+        )
+        .with_lease_quantum(TEST_LEASE_QUANTUM);
         let query = Arc::new(node.register_query(1 << 20));
         let (managed, granted) =
             reserved_while_outputting(&exec, Arc::clone(&pool), Some(&query)).await?;
@@ -757,7 +769,8 @@ mod tests {
         let node = NodeMemoryManager::new(
             Arc::clone(&pool) as Arc<dyn MemoryPool>,
             Arc::clone(&backend) as _,
-        );
+        )
+        .with_lease_quantum(TEST_LEASE_QUANTUM);
         let query = Arc::new(node.register_query(24 * 1024));
         let context = task_context(Arc::clone(&pool), Some(&query), true)?;
         let batches = collect(Arc::clone(&exec).execute(0, context)?).await?;
@@ -793,7 +806,8 @@ mod tests {
         let node = NodeMemoryManager::new(
             Arc::clone(&pool) as Arc<dyn MemoryPool>,
             Arc::clone(&backend) as _,
-        );
+        )
+        .with_lease_quantum(TEST_LEASE_QUANTUM);
         let query = Arc::new(node.register_query(32 * 1024));
         let context = task_context(Arc::clone(&pool), Some(&query), true)?;
         let batches = collect(Arc::clone(&exec).execute(0, context)?).await?;
@@ -817,7 +831,8 @@ mod tests {
         let node = NodeMemoryManager::new(
             Arc::clone(&pool) as Arc<dyn MemoryPool>,
             Arc::clone(&backend) as _,
-        );
+        )
+        .with_lease_quantum(TEST_LEASE_QUANTUM);
         let query = Arc::new(node.register_query(24 * 1024));
         let context = task_context(Arc::clone(&pool), Some(&query), false)?;
 
@@ -866,7 +881,8 @@ mod tests {
         let node = NodeMemoryManager::new(
             Arc::clone(&pool) as Arc<dyn MemoryPool>,
             Arc::clone(&backend) as _,
-        );
+        )
+        .with_lease_quantum(TEST_LEASE_QUANTUM);
         let query = Arc::new(node.register_query(32 * 1024));
         let context = task_context(Arc::clone(&pool), Some(&query), can_spill)?;
         let batches = collect(exec.execute(0, context)?).await?;
@@ -937,7 +953,8 @@ mod tests {
         let node = NodeMemoryManager::new(
             Arc::clone(&pool) as Arc<dyn MemoryPool>,
             Arc::clone(&backend) as _,
-        );
+        )
+        .with_lease_quantum(TEST_LEASE_QUANTUM);
         let query = Arc::new(node.register_query((1000 + 1000 + 1001) * 8));
         let context = task_context(Arc::clone(&pool), Some(&query), true)?;
         let batches = collect(exec.execute(0, context)?).await?;
