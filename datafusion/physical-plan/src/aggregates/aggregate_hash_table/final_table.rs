@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use arrow::datatypes::SchemaRef;
 use arrow::record_batch::RecordBatch;
-use datafusion_common::Result;
+use datafusion_common::{DataFusionError, Result};
 
 use crate::aggregates::AggregateExec;
 use crate::aggregates::group_values::AccumulatorPhase;
@@ -62,6 +62,21 @@ impl AggregateHashTable<FinalMarker> {
             batch,
             HashAggregateAccumulator::merge_batch,
             AccumulatorPhase::Merge,
+        )
+    }
+
+    /// Like [`Self::aggregate_batch`], but reserves managed accumulator state
+    /// before merging into it; see [`Self::aggregate_batch_managed_inner`].
+    pub(in crate::aggregates) fn aggregate_batch_managed(
+        &mut self,
+        batch: &RecordBatch,
+        spill: impl FnMut(&mut Self, usize, DataFusionError) -> Result<()>,
+    ) -> Result<()> {
+        self.aggregate_batch_managed_inner(
+            batch,
+            HashAggregateAccumulator::merge_batch,
+            AccumulatorPhase::Merge,
+            spill,
         )
     }
 

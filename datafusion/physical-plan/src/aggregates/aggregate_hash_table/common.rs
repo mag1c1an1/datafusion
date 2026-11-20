@@ -12,9 +12,10 @@ use arrow::compute::prep_null_mask_filter;
 use arrow::datatypes::SchemaRef;
 use arrow::downcast_dictionary_array;
 use arrow::record_batch::RecordBatch;
-use datafusion_common::managed_memory::LedgerAllocator;
 use datafusion_common::utils::compact_dictionary;
 use datafusion_common::{Result, internal_err};
+use datafusion_execution::TaskContext;
+use datafusion_execution::memory_pool::managed::LocalLease;
 use datafusion_execution::memory_pool::proxy::VecAllocExt;
 use datafusion_expr::{AggregateMetrics, EmitTo, GroupsAccumulator};
 use datafusion_physical_expr::GroupsAccumulatorAdapter;
@@ -382,21 +383,41 @@ impl<AggrMode> AggregateHashTable<AggrMode> {
         self.state.building().group_values.len()
     }
 
-    /// Offers `allocator` to every accumulator for its per-group state,
-    /// returning whether any accepted. Call before aggregating any input.
+    /// Offers every accumulator an allocator drawing on `context`'s query
+    /// memory, returning the lease if any accepted. Call before aggregating any
+    /// input, and keep the lease while aggregating: dropping it retires it, so
+    /// later growth is refused.
     ///
-    /// State an accumulator accepts is charged to the allocator's ledger, so
+    /// The lease keeps a floor of one quantum, so this table can always make
+    /// progress after spilling, even while other tables hold the rest of the
+    /// query's budget. A budget that cannot give it that floor fails now.
+    ///
+    /// State an accumulator accepts is charged to the lease, so
     /// [`Self::memory_size`] no longer reports it.
-    pub(in crate::aggregates) fn use_allocator(
+    pub(in crate::aggregates) fn use_query_memory(
         &mut self,
-        allocator: &LedgerAllocator,
-    ) -> bool {
+        context: &TaskContext,
+    ) -> Result<Option<LocalLease>> {
+        let Some(query) = context.query_memory() else {
+            return Ok(None);
+        };
+        let quantum = query.lease_quantum();
+        let lease = query.new_lease(quantum);
+        let allocator = lease.allocator();
         let mut any = false;
         for acc in &mut self.state.building_mut().accumulators {
-            acc.managed = acc.accumulator.try_use_allocator(allocator);
+            acc.managed = acc.accumulator.try_use_allocator(&allocator);
             any |= acc.managed;
         }
-        any
+        if !any {
+            return Ok(None);
+        }
+        lease.try_reserve_floor(quantum).map_err(|denial| {
+            datafusion_common::DataFusionError::from(denial).context(format!(
+                "Hash aggregate cannot reserve its {quantum}-byte managed memory floor"
+            ))
+        })?;
+        Ok(Some(lease))
     }
 
     /// Discards every interned key and the managed capacity reserved for them.
@@ -425,6 +446,101 @@ impl<AggrMode> AggregateHashTable<AggrMode> {
             .iter_mut()
             .filter(|acc| acc.managed)
             .try_for_each(|acc| acc.accumulator.try_reserve_groups(total_num_groups))
+    }
+
+    /// Like [`Self::aggregate_batch_inner`], but reserves managed state after
+    /// interning each grouping set, before applying `aggregate_fn`. A refusal
+    /// calls `spill` with the number of groups that already hold state, then
+    /// retries the current grouping set, not input already applied to earlier
+    /// sets. If the rows still do not fit in an empty table, they are split in
+    /// half and each half is aggregated, spilling in between, down to a single
+    /// row.
+    pub(super) fn aggregate_batch_managed_inner(
+        &mut self,
+        batch: &RecordBatch,
+        aggregate_fn: AggregateBatchFn,
+        accumulator_phase: AccumulatorPhase,
+        mut spill: impl FnMut(
+            &mut Self,
+            usize,
+            datafusion_common::DataFusionError,
+        ) -> Result<()>,
+    ) -> Result<()> {
+        let evaluated_batch = self.evaluate_batch(batch)?;
+        for group_values in &evaluated_batch.grouping_set_args {
+            self.aggregate_rows_managed(
+                group_values,
+                &evaluated_batch.accumulator_args,
+                batch.num_rows(),
+                aggregate_fn,
+                accumulator_phase,
+                &mut spill,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn aggregate_rows_managed(
+        &mut self,
+        group_values: &[ArrayRef],
+        accumulator_args: &[CompactedAccumulatorArgs],
+        num_rows: usize,
+        aggregate_fn: AggregateBatchFn,
+        accumulator_phase: AccumulatorPhase,
+        spill: &mut impl FnMut(
+            &mut Self,
+            usize,
+            datafusion_common::DataFusionError,
+        ) -> Result<()>,
+    ) -> Result<()> {
+        let aggregated_groups = self.building_group_count();
+        self.intern_groups(group_values)?;
+        let oom = match self.try_reserve_groups() {
+            Ok(()) => {
+                return self.aggregate_interned_groups(
+                    accumulator_args,
+                    aggregate_fn,
+                    accumulator_phase,
+                );
+            }
+            Err(oom @ datafusion_common::DataFusionError::ResourcesExhausted(_)) => oom,
+            Err(e) => return Err(e),
+        };
+        if aggregated_groups > 0 {
+            spill(self, aggregated_groups, oom)?;
+            return self.aggregate_rows_managed(
+                group_values,
+                accumulator_args,
+                num_rows,
+                aggregate_fn,
+                accumulator_phase,
+                spill,
+            );
+        }
+        if num_rows <= 1 {
+            return Err(oom);
+        }
+        self.discard_unaggregated_groups()?;
+        let mid = num_rows / 2;
+        for (offset, len) in [(0, mid), (mid, num_rows - mid)] {
+            let group_values = group_values
+                .iter()
+                .map(|values| values.slice(offset, len))
+                .collect::<Vec<_>>();
+            let accumulator_args = accumulator_args
+                .iter()
+                .map(|args| args.slice(offset, len))
+                .collect::<Vec<_>>();
+            self.aggregate_rows_managed(
+                &group_values,
+                &accumulator_args,
+                len,
+                aggregate_fn,
+                accumulator_phase,
+                spill,
+            )?;
+        }
+        Ok(())
     }
 
     /// Takes every intermediate aggregate state and resets the table so it can

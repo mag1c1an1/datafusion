@@ -13,7 +13,8 @@
 //! * results stay exact while accumulators allocate through a query lease,
 //! * separate executions of one `DataFrame` get independent query maxima,
 //! * managed grants and legacy reservations compete for the node pool,
-//! * a small query budget spills instead of failing,
+//! * a small query budget spills instead of failing, in single-stage and
+//!   partitioned final aggregation,
 //! * one root partition ending or being dropped does not retire its siblings,
 //! * cancelling, finishing, or failing a root stream retires the query even
 //!   while someone still holds the [`TaskContext`], and
@@ -40,10 +41,10 @@ use datafusion_execution::TaskContext;
 use datafusion_execution::disk_manager::{DiskManagerBuilder, DiskManagerMode};
 use datafusion_execution::memory_pool::managed::{NodeMemoryManager, QueryMemoryContext};
 use datafusion_execution::memory_pool::{GreedyMemoryPool, MemoryConsumer, MemoryPool};
-use datafusion_physical_plan::SendableRecordBatchStream;
 use datafusion_physical_plan::common::collect;
 use datafusion_physical_plan::stream::RecordBatchStreamAdapter;
 use datafusion_physical_plan::streaming::PartitionStream;
+use datafusion_physical_plan::{SendableRecordBatchStream, displayable};
 use futures::StreamExt;
 use tokio::sync::{Notify, oneshot};
 
@@ -135,11 +136,24 @@ impl ManagedFixture {
 
     /// Session over `table` with managed accounting enabled for every
     /// execution. `can_spill` selects a disk manager that can or cannot spill.
+    ///
+    /// One target partition plans a single-stage aggregate and keeps exactly
+    /// one aggregate per branch.
     fn context(
         &self,
         table: Arc<dyn TableProvider>,
         query_max: usize,
         can_spill: bool,
+    ) -> Result<SessionContext> {
+        self.partitioned_context(table, query_max, can_spill, 1)
+    }
+
+    fn partitioned_context(
+        &self,
+        table: Arc<dyn TableProvider>,
+        query_max: usize,
+        can_spill: bool,
+        target_partitions: usize,
     ) -> Result<SessionContext> {
         let disk = DiskManagerBuilder::default().with_mode(if can_spill {
             DiskManagerMode::OsTmpDirectory
@@ -151,9 +165,7 @@ impl ManagedFixture {
             .with_disk_manager_builder(disk)
             .build_arc()?;
         let config = SessionConfig::new()
-            // Managed accounting only covers the single hash aggregate, and
-            // one input partition keeps exactly one aggregate per branch.
-            .with_target_partitions(1)
+            .with_target_partitions(target_partitions)
             // Keep the output of a 3000-group aggregation in one batch so a
             // retained slice addresses the whole managed buffer.
             .with_batch_size(4096)
@@ -538,6 +550,72 @@ async fn small_query_budget_spills_grouped_aggregate() -> Result<()> {
 
     drop(output);
     drop(spill);
+    spill_fixture.assert_zero();
+    Ok(())
+}
+
+/// With several target partitions the planner splits the aggregate into a
+/// partial and a hash-partitioned final stage. The final partitions keep their
+/// merged state in one query budget: a generous budget holds it, and a budget
+/// smaller than all partitions' state makes them spill.
+#[tokio::test]
+async fn partitioned_final_aggregate_uses_the_query_budget() -> Result<()> {
+    let batches = grouped_batches(BATCH_ROWS, BATCHES, GROUPS);
+    let expected = expected_sums(&batches, |_| true);
+    let schema = batches[0].schema();
+    let sql = "SELECT k, SUM(v) AS s FROM t GROUP BY k";
+
+    let fixture = ManagedFixture::new(8 << 20);
+    let contexts = Arc::new(Mutex::new(Vec::new()));
+    let ctx = fixture.partitioned_context(
+        recording_table(Arc::clone(&schema), batches.clone(), &contexts),
+        1 << 20,
+        true,
+        4,
+    )?;
+    let plan = ctx.sql(sql).await?.create_physical_plan().await?;
+    assert_contains!(
+        displayable(plan.as_ref()).indent(true).to_string(),
+        "AggregateExec: mode=FinalPartitioned"
+    );
+    let output = ctx.sql(sql).await?.collect().await?;
+    assert_eq!(actual_sums(&output), expected);
+    assert!(fixture.backend.peak() >= GROUPS as usize * 8);
+    drop((output, ctx));
+    fixture.assert_zero();
+
+    // Each final partition holds about a quarter of the 24000 bytes of sums;
+    // together, with growth overlap, they need more than this budget.
+    let query_max = 16 * 1024;
+    let no_spill_fixture = ManagedFixture::new(8 << 20);
+    let no_spill = no_spill_fixture.partitioned_context(
+        recording_table(Arc::clone(&schema), batches.clone(), &contexts),
+        query_max,
+        false,
+        4,
+    )?;
+    let err = no_spill.sql(sql).await?.collect().await.unwrap_err();
+    assert!(
+        matches!(err.find_root(), DataFusionError::ResourcesExhausted(_)),
+        "{err}"
+    );
+    assert_contains!(err.to_string(), "query limit exceeded");
+    drop(no_spill);
+    no_spill_fixture.assert_zero();
+
+    let spill_fixture = ManagedFixture::new(8 << 20);
+    let spill = spill_fixture.partitioned_context(
+        recording_table(schema, batches, &contexts),
+        query_max,
+        true,
+        4,
+    )?;
+    let output = spill.sql(sql).await?.collect().await?;
+    assert_eq!(actual_sums(&output), expected);
+    assert!(spill_fixture.backend.peak() > 0);
+    assert!(spill_fixture.backend.peak() <= query_max);
+
+    drop((output, spill));
     spill_fixture.assert_zero();
     Ok(())
 }

@@ -210,6 +210,8 @@ pub mod group_values;
 mod grouped_hash_stream;
 mod grouped_topk_stream;
 mod hash_stream;
+#[cfg(test)]
+mod managed_test_util;
 mod optimizations;
 pub mod order;
 mod partial_reduce_stream;

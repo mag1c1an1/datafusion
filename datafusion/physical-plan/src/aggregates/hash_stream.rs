@@ -15,6 +15,7 @@ use arrow::record_batch::RecordBatch;
 use datafusion_common::{
     DataFusionError, Result, assert_ne_or_internal_err, internal_datafusion_err,
 };
+use datafusion_execution::memory_pool::managed::LocalLease;
 use datafusion_execution::memory_pool::{MemoryConsumer, MemoryReservation};
 use datafusion_execution::{TaskContext, TryEmitter, async_try_stream};
 use futures::stream::{Stream, StreamExt};
@@ -187,6 +188,9 @@ pub(crate) struct FinalHashAggregateStream {
     hash_table: Option<AggregateHashTable<FinalMarker>>,
     /// `None` if spilling is not supported by the configured `DiskManager`.
     spill_context: Option<Box<AggregateSpill>>,
+    /// Query capacity for accumulator state charged to the managed ledger
+    /// instead of [`Self::reservation`]; `None` if no accumulator uses it.
+    managed_lease: Option<LocalLease>,
 }
 
 #[derive(PartialEq)]
@@ -555,12 +559,13 @@ impl FinalHashAggregateStream {
         let baseline_metrics = BaselineMetrics::new(&agg.metrics, partition);
         let spill_metrics = SpillMetrics::new(&agg.metrics, partition);
 
-        let hash_table = AggregateHashTable::<FinalMarker>::new(
+        let mut hash_table = AggregateHashTable::<FinalMarker>::new(
             agg,
             partition,
             Arc::clone(&schema),
             batch_size,
         )?;
+        let managed_lease = hash_table.use_query_memory(context)?;
 
         let can_spill = context.runtime_env().disk_manager.tmp_files_enabled();
         let spill_context = if can_spill {
@@ -594,6 +599,7 @@ impl FinalHashAggregateStream {
             group_values_soft_limit: agg.limit_options().map(|config| config.limit()),
             hash_table: Some(hash_table),
             spill_context,
+            managed_lease,
         })
     }
 
@@ -618,6 +624,9 @@ impl FinalHashAggregateStream {
             self.consume_input(&mut hash_table, &mut spill_context)
                 .await?;
             self.close_input();
+            // Output takes managed state without allocating, so only the
+            // lease's idle capacity is left to return.
+            self.managed_lease = None;
 
             match spill_context {
                 // - If spilled before, perform merging spill runs
@@ -680,7 +689,23 @@ impl FinalHashAggregateStream {
 
         while let Some(batch) = self.input.next().await.transpose()? {
             let _timer = elapsed_compute.timer();
-            hash_table.aggregate_batch(&batch)?;
+            if self.managed_lease.is_some() {
+                let reservation = &self.reservation;
+                hash_table.aggregate_batch_managed(
+                    &batch,
+                    |hash_table, aggregated_groups, oom| {
+                        Self::spill(
+                            hash_table,
+                            spill_context.as_deref_mut(),
+                            reservation,
+                            aggregated_groups,
+                            oom,
+                        )
+                    },
+                )?;
+            } else {
+                hash_table.aggregate_batch(&batch)?;
+            }
 
             // Soft group limits are usually small and rarely coincide with
             // spilling. Once spilling has occurred, skip this optimization to
@@ -705,38 +730,15 @@ impl FinalHashAggregateStream {
 
                 // The table cannot reserve enough memory.
                 // Move all current states into one fully group-key-sorted spill run.
-                Err(e @ DataFusionError::ResourcesExhausted(_)) => {
-                    // OOM and don't support spilling from configuration
-                    let spill_context = spill_context.as_mut().ok_or_else(|| e.context(
-                        "Final hash aggregate cannot spill because temporary files are not enabled in the DiskManager",
-                    ))?;
-
-                    // Sanity check: impossible to OOM when there is no group aggregated.
-                    assert_ne_or_internal_err!(
-                        hash_table.building_group_count(),
-                        0,
-                        "Final hash aggregate ran out of memory with no aggregated groups"
-                    );
-
-                    // Sorts and spills one complete in-memory state run
-
-                    // Go to the next state to perform spilling the aggregated
-                    // groups so far.
-                    let result = hash_table
-                        .take_state_batch()
-                        .and_then(|batch| spill_context.sort_and_spill(batch));
-
-                    // Spilling shrinks the aggregate table and releases its accumulated
-                    // memory. Update the reservation accordingly.
-                    self.reservation
-                        .try_resize(hash_table.memory_size())
-                        .map_err(|e| {
-                            e.context(
-                                "Decreasing allocation after spilling should succeed",
-                            )
-                        })?;
-
-                    result?;
+                Err(oom @ DataFusionError::ResourcesExhausted(_)) => {
+                    let aggregated_groups = hash_table.building_group_count();
+                    Self::spill(
+                        hash_table,
+                        spill_context.as_deref_mut(),
+                        &self.reservation,
+                        aggregated_groups,
+                        oom,
+                    )?;
 
                     // One sorted run was written; resume reading the original input.
                 }
@@ -745,6 +747,44 @@ impl FinalHashAggregateStream {
         }
 
         Ok(())
+    }
+
+    /// Sorts and spills the states of the first `aggregated_groups` groups as
+    /// one complete run. Keys interned after them have no state yet: their
+    /// managed reservation was refused, so they are discarded here and
+    /// interned again when that input is retried.
+    fn spill(
+        hash_table: &mut AggregateHashTable<FinalMarker>,
+        spill_context: Option<&mut AggregateSpill>,
+        reservation: &MemoryReservation,
+        aggregated_groups: usize,
+        oom: DataFusionError,
+    ) -> Result<()> {
+        // OOM and don't support spilling from configuration
+        let spill_context = spill_context.ok_or_else(|| oom.context(
+            "Final hash aggregate cannot spill because temporary files are not enabled in the DiskManager",
+        ))?;
+
+        // Sanity check: impossible to OOM when there is no group aggregated.
+        assert_ne_or_internal_err!(
+            aggregated_groups,
+            0,
+            "Final hash aggregate ran out of memory with no aggregated groups"
+        );
+
+        let result = hash_table
+            .take_state_batch_for_groups(aggregated_groups)
+            .and_then(|batch| spill_context.sort_and_spill(batch));
+
+        // Spilling shrinks the aggregate table and releases its accumulated
+        // memory. Update the reservation accordingly.
+        reservation
+            .try_resize(hash_table.memory_size())
+            .map_err(|e| {
+                e.context("Decreasing allocation after spilling should succeed")
+            })?;
+
+        result
     }
 
     /// Produce output from spills
@@ -1733,6 +1773,280 @@ mod tests {
                 .as_usize()
                 > 0
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod managed_tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use arrow::array::{Int64Array, RecordBatch};
+    use arrow::datatypes::SchemaRef;
+    use datafusion_common::{DataFusionError, Result, assert_contains};
+    use datafusion_common_runtime::SpawnedTask;
+    use datafusion_execution::memory_pool::MemoryPool;
+    use datafusion_functions_aggregate::min_max::{max_udaf, min_udaf};
+    use datafusion_functions_aggregate::sum::sum_udaf;
+    use datafusion_physical_expr::aggregate::{
+        AggregateExprBuilder, AggregateFunctionExpr,
+    };
+    use datafusion_physical_expr::expressions::col;
+
+    use crate::ExecutionPlan;
+    use crate::aggregates::managed_test_util::{
+        GROUPS, ManagedNode, key_value_schema, recording_pool, sorted_sums, spill_count,
+        sum_input, task_context,
+    };
+    use crate::aggregates::{AggregateExec, AggregateMode, PhysicalGroupBy};
+    use crate::common::collect;
+    use crate::test::TestMemoryExec;
+
+    fn group_by_key(schema: &SchemaRef) -> Result<PhysicalGroupBy> {
+        Ok(PhysicalGroupBy::new_single(vec![(
+            col("key", schema)?,
+            "key".to_string(),
+        )]))
+    }
+
+    fn sum_value(schema: &SchemaRef) -> Result<Arc<AggregateFunctionExpr>> {
+        Ok(Arc::new(
+            AggregateExprBuilder::new(sum_udaf(), vec![col("value", schema)?])
+                .schema(Arc::clone(schema))
+                .alias("sum")
+                .build()?,
+        ))
+    }
+
+    /// `SUM(value) GROUP BY key` as a partial stage over `batches` feeding a
+    /// final stage, which receives the partial states in batches of the
+    /// configured batch size.
+    fn final_sum_by_key(
+        batches: Vec<RecordBatch>,
+        schema: SchemaRef,
+    ) -> Result<Arc<AggregateExec>> {
+        let group_by = group_by_key(&schema)?;
+        let sum = sum_value(&schema)?;
+        let input = TestMemoryExec::try_new_exec(&[batches], Arc::clone(&schema), None)?;
+        let partial = Arc::new(AggregateExec::try_new(
+            AggregateMode::Partial,
+            group_by.clone(),
+            vec![Arc::clone(&sum)],
+            vec![None],
+            input,
+            Arc::clone(&schema),
+        )?);
+        Ok(Arc::new(AggregateExec::try_new(
+            AggregateMode::Final,
+            group_by.as_final(),
+            vec![sum],
+            vec![None],
+            partial,
+            schema,
+        )?))
+    }
+
+    async fn unmanaged_sums(exec: &Arc<AggregateExec>) -> Result<Vec<(i64, i64)>> {
+        let context = task_context(recording_pool(), None, true)?;
+        Ok(sorted_sums(
+            &collect(Arc::clone(exec).execute(0, context)?).await?,
+        ))
+    }
+
+    #[tokio::test]
+    async fn final_managed_sum_matches_and_releases_after_output_drops() -> Result<()> {
+        let (schema, input) = sum_input()?;
+        let exec = final_sum_by_key(input, schema)?;
+        let expected = unmanaged_sums(&exec).await?;
+        assert_eq!(expected.len(), GROUPS as usize);
+
+        let managed = ManagedNode::new();
+        let query = managed.query(1 << 20);
+        let context = task_context(Arc::clone(&managed.pool), Some(&query), true)?;
+        let batches = collect(Arc::clone(&exec).execute(0, context)?).await?;
+
+        assert_eq!(sorted_sums(&batches), expected);
+        assert_eq!(spill_count(&exec), 0);
+        // The output still references the managed merged sums, and the stream
+        // returned its idle lease capacity when it finished.
+        assert!(managed.node.charged() >= GROUPS as usize * 8);
+        assert_eq!(managed.node.reserved(), query.granted());
+        assert_eq!(managed.node.charged(), managed.node.reserved());
+        assert_eq!(managed.pool.reserved(), managed.node.charged());
+
+        drop((batches, query));
+        managed.assert_released();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn final_managed_refusal_spills_and_retries_the_batch() -> Result<()> {
+        let (schema, input) = sum_input()?;
+        let exec = final_sum_by_key(input, schema)?;
+        let expected = unmanaged_sums(&exec).await?;
+
+        // 3000 merged sums need 24000 bytes, and growing to them keeps the old
+        // block charged, so the third partial-state batch is refused.
+        let managed = ManagedNode::new();
+        let query = managed.query(24 * 1024);
+        let context = task_context(Arc::clone(&managed.pool), Some(&query), true)?;
+        let batches = collect(Arc::clone(&exec).execute(0, context)?).await?;
+
+        assert_eq!(sorted_sums(&batches), expected);
+        assert!(spill_count(&exec) > 0, "the managed refusal did not spill");
+
+        drop((batches, query));
+        managed.assert_released();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn final_managed_batch_larger_than_the_budget_is_split_and_spilled()
+    -> Result<()> {
+        let (schema, input) = sum_input()?;
+        let exec = final_sum_by_key(input, schema)?;
+        let expected = unmanaged_sums(&exec).await?;
+
+        // Each partial-state batch holds 1000 groups, 8000 bytes of sums,
+        // nearly twice the query budget, even for an empty table.
+        let managed = ManagedNode::new();
+        let query = managed.query(4 * 1024);
+        let context = task_context(Arc::clone(&managed.pool), Some(&query), true)?;
+        let batches = collect(Arc::clone(&exec).execute(0, context)?).await?;
+
+        assert_eq!(sorted_sums(&batches), expected);
+        assert!(spill_count(&exec) > 0);
+
+        drop((batches, query));
+        managed.assert_released();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn final_managed_refusal_without_spilling_is_a_resources_error() -> Result<()> {
+        let (schema, input) = sum_input()?;
+        let exec = final_sum_by_key(input, schema)?;
+
+        let managed = ManagedNode::new();
+        let query = managed.query(24 * 1024);
+        let context = task_context(Arc::clone(&managed.pool), Some(&query), false)?;
+        let err = collect(Arc::clone(&exec).execute(0, context)?)
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(err.find_root(), DataFusionError::ResourcesExhausted(_)),
+            "{err}"
+        );
+        assert_contains!(err.to_string(), "query limit exceeded");
+        assert_contains!(err.to_string(), "cannot spill");
+
+        drop(query);
+        managed.assert_released();
+        Ok(())
+    }
+
+    /// Final partitions running on separate threads draw on one query budget
+    /// that holds a fraction of their combined state, so they keep spilling.
+    /// A partition that has just spilled holds nothing; its lease floor lets it
+    /// make progress while its siblings hold the rest of the budget.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn final_partitions_share_the_query_budget() -> Result<()> {
+        const PARTITIONS: i64 = 8;
+
+        let schema = key_value_schema();
+        let aggregates = || -> Result<Vec<Arc<AggregateFunctionExpr>>> {
+            [
+                (sum_udaf(), "sum"),
+                (min_udaf(), "min"),
+                (max_udaf(), "max"),
+            ]
+            .into_iter()
+            .map(|(udaf, alias)| {
+                AggregateExprBuilder::new(udaf, vec![col("value", &schema)?])
+                    .schema(Arc::clone(&schema))
+                    .alias(alias)
+                    .build()
+                    .map(Arc::new)
+            })
+            .collect()
+        };
+        let partial = AggregateExec::try_new(
+            AggregateMode::Partial,
+            group_by_key(&schema)?,
+            aggregates()?,
+            vec![None; 3],
+            TestMemoryExec::try_new_exec(&[vec![]], Arc::clone(&schema), None)?,
+            Arc::clone(&schema),
+        )?;
+        let state_schema = partial.schema();
+
+        // Partition `p` owns keys `p * 4000..p * 4000 + 2000`, as hash
+        // repartitioning on the key would guarantee. Every row adds a new
+        // group, so each batch grows all three states. Each row's value is its
+        // partial sum, minimum and maximum.
+        let mut expected = BTreeMap::new();
+        let mut partitions = vec![];
+        for partition in 0..PARTITIONS {
+            let mut batches = vec![];
+            for batch in 0..2 {
+                let rows = (batch * 1000)..(batch + 1) * 1000;
+                let keys: Vec<_> =
+                    rows.clone().map(|row| partition * 4000 + row).collect();
+                for (key, row) in keys.iter().zip(rows.clone()) {
+                    *expected.entry(*key).or_insert(0) += row;
+                }
+                let values = Arc::new(Int64Array::from_iter_values(rows));
+                batches.push(RecordBatch::try_new(
+                    Arc::clone(&state_schema),
+                    vec![
+                        Arc::new(Int64Array::from(keys)),
+                        Arc::clone(&values) as _,
+                        Arc::clone(&values) as _,
+                        values,
+                    ],
+                )?);
+            }
+            partitions.push(batches);
+        }
+        let expected: Vec<_> = expected.into_iter().collect();
+        let input =
+            TestMemoryExec::try_new_exec(&partitions, Arc::clone(&state_schema), None)?;
+        let exec = Arc::new(AggregateExec::try_new(
+            AggregateMode::FinalPartitioned,
+            group_by_key(&schema)?.as_final(),
+            aggregates()?,
+            vec![None; 3],
+            input,
+            schema,
+        )?);
+
+        // Each partition merges 2000 groups into three 8-byte states: 384KB of
+        // state in all, eight times the budget. Which partition is refused, and
+        // when, depends on scheduling, so repeat the run. The canonical pool is
+        // large enough that only the query budget refuses.
+        for _ in 0..20 {
+            let managed = ManagedNode::with_pool_limit(16 << 20);
+            let query = managed.query(48 * 1024);
+            let context = task_context(Arc::clone(&managed.pool), Some(&query), true)?;
+            let tasks = (0..PARTITIONS as usize)
+                .map(|partition| {
+                    let stream =
+                        Arc::clone(&exec).execute(partition, Arc::clone(&context));
+                    SpawnedTask::spawn(async move { collect(stream?).await })
+                })
+                .collect::<Vec<_>>();
+            let mut batches = vec![];
+            for task in tasks {
+                batches.extend(task.join().await.unwrap()?);
+            }
+            assert_eq!(sorted_sums(&batches), expected);
+
+            drop((batches, context, query));
+            managed.assert_released();
+        }
+        assert!(spill_count(&exec) > 0, "the shared budget never refused");
         Ok(())
     }
 }
