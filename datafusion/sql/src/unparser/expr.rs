@@ -46,7 +46,8 @@ use arrow::datatypes::{
 use arrow::util::display::array_value_to_string;
 use datafusion_common::{
     Column, Result, ScalarValue, assert_eq_or_internal_err, assert_or_internal_err,
-    internal_datafusion_err, internal_err, not_impl_err, plan_err,
+    internal_datafusion_err, internal_err, is_using_merged_key_qualifier, not_impl_err,
+    plan_err,
 };
 use datafusion_expr::{
     Between, BinaryExpr, Case, Cast, Expr, GroupingSet, Like, Operator, TryCast,
@@ -900,7 +901,11 @@ impl Unparser<'_> {
                 col.name.to_string()
             };
 
-        if let Some(table_ref) = &col.relation {
+        // A merged USING key is named without its reserved qualifier (LakeSoul
+        // patch): unqualified, the name resolves to the merged key again.
+        if let Some(table_ref) = &col.relation
+            && !is_using_merged_key_qualifier(table_ref)
+        {
             let mut id = if self.dialect.full_qualified_col() {
                 table_ref.to_vec()
             } else {

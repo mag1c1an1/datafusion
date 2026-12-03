@@ -43,7 +43,8 @@ use crate::unparser::{
 use crate::utils::UNNEST_PLACEHOLDER;
 use datafusion_common::{
     Column, DFSchema, DataFusionError, Result, ScalarValue, TableReference,
-    assert_or_internal_err, internal_datafusion_err, internal_err, not_impl_err,
+    assert_or_internal_err, internal_datafusion_err, internal_err,
+    is_using_merged_key_qualifier, not_impl_err,
     tree_node::{Transformed, TransformedResult, TreeNode, TreeNodeRecursion},
     utils::combine_limit,
 };
@@ -162,6 +163,20 @@ impl<'a> UnparserAggScope<'a> {
         sort_expr.expr = self.normalize(sort_expr.expr)?;
         Ok(sort_expr)
     }
+}
+
+/// Whether `projection` is the merged-key projection the SQL planner puts on a
+/// `USING` / `NATURAL` join (LakeSoul patch; see
+/// [`datafusion_common::USING_MERGED_KEY_QUALIFIER_PREFIX`]).
+fn is_using_merged_key_projection(projection: &Projection) -> bool {
+    matches!(
+        projection.input.as_ref(),
+        LogicalPlan::Join(join) if join.join_constraint == JoinConstraint::Using
+    ) && matches!(
+        projection.expr.first(),
+        Some(Expr::Alias(alias))
+            if alias.relation.as_ref().is_some_and(is_using_merged_key_qualifier)
+    )
 }
 
 impl Unparser<'_> {
@@ -760,6 +775,16 @@ impl Unparser<'_> {
                 Ok(())
             }
             LogicalPlan::Projection(p) => {
+                // The merged keys of a USING / NATURAL join (LakeSoul patch):
+                // planning the join's SQL again projects them again.
+                if is_using_merged_key_projection(p) {
+                    return self.select_to_sql_recursively(
+                        p.input.as_ref(),
+                        query,
+                        select,
+                        relation,
+                    );
+                }
                 if let Some(new_plan) = rewrite_plan_for_sort_on_non_projected_fields(p) {
                     return self
                         .select_to_sql_recursively(&new_plan, query, select, relation);

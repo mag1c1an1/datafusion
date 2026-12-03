@@ -18,6 +18,7 @@
 use std::sync::Arc;
 
 use crate::planner::{ContextProvider, PlannerContext, SqlToRel};
+use crate::relation::join::project_merged_using_join;
 
 use datafusion_common::tree_node::{Transformed, TreeNode};
 use datafusion_common::{
@@ -221,10 +222,18 @@ impl<S: ContextProvider> SqlToRel<'_, S> {
             TableFactor::NestedJoin {
                 table_with_joins,
                 alias,
-            } => (
-                self.plan_table_with_joins(*table_with_joins, planner_context)?,
-                alias,
-            ),
+            } => {
+                let plan =
+                    self.plan_table_with_joins(*table_with_joins, planner_context)?;
+                // An aliased USING / NATURAL join exposes the columns its
+                // wildcard lists, merged keys included (LakeSoul patch).
+                let plan = if alias.is_some() {
+                    project_merged_using_join(plan)?
+                } else {
+                    plan
+                };
+                (plan, alias)
+            }
             TableFactor::UNNEST {
                 alias,
                 array_exprs,

@@ -27,6 +27,27 @@ Most projects should use the [`datafusion`] crate directly, which re-exports
 this module. If you are already using the [`datafusion`] crate, there is no
 reason to use this crate directly in your project as well.
 
+## LakeSoul 55.2.0 patch branch
+
+The `feature/lakesoul-55.2` branch patches this crate together with
+`datafusion-sql` and `datafusion-physical-plan`; see the `datafusion-sql`
+README for the branch layout. This crate carries:
+
+- `USING_MERGED_KEY_QUALIFIER_PREFIX` and `is_using_merged_key_qualifier`: the
+  reserved qualifier `__using_join_<n>` of the merged key columns the SQL
+  planner projects for a `USING` / `NATURAL` join (a schema cannot hold an
+  unqualified `k` next to the qualified `a.k`).
+- Name resolution prefers one merged key: when an unqualified name matches a
+  single field under that qualifier and other fields,
+  `DFSchema::qualified_field_with_unqualified_name` and
+  `Column::normalize_with_schemas_and_ambiguity_check` return the merged key.
+  Two merged keys of the same name stay ambiguous.
+
+Like the other patched crates, the manifest uses the published 55.2.0 registry
+dependency layout, so the consuming application keeps one shared set of
+DataFusion types from crates.io. The patch can be dropped together with the
+`datafusion-sql` `USING` / `NATURAL` join patch.
+
 [apache arrow]: https://arrow.apache.org/
 [apache datafusion]: https://datafusion.apache.org/
 [`datafusion`]: https://crates.io/crates/datafusion

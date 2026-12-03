@@ -67,7 +67,9 @@ pub mod utils;
 
 /// Reexport arrow crate
 pub use arrow;
-pub use column::Column;
+pub use column::{
+    Column, USING_MERGED_KEY_QUALIFIER_PREFIX, is_using_merged_key_qualifier,
+};
 pub use dfschema::{
     DFSchema, DFSchemaRef, ExprSchema, SchemaExt, ToDFSchema, qualified_name,
 };

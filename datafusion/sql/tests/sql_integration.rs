@@ -1074,12 +1074,13 @@ fn join_with_ambiguous_column() {
     assert_snapshot!(
         plan,
         @r"
-    Projection: a.id
-      Inner Join: Using a.id = b.id
-        SubqueryAlias: a
-          TableScan: person
-        SubqueryAlias: b
-          TableScan: person
+    Projection: __using_join_1.id
+      Projection: a.id AS id, a.id, a.first_name, a.last_name, a.age, a.state, a.salary, a.birth_date, a.😀, b.id, b.first_name, b.last_name, b.age, b.state, b.salary, b.birth_date, b.😀
+        Inner Join: Using a.id = b.id
+          SubqueryAlias: a
+            TableScan: person
+          SubqueryAlias: b
+            TableScan: person
     "
     );
 }
@@ -1091,12 +1092,13 @@ fn natural_left_join() {
     assert_snapshot!(
         plan,
         @r"
-    Projection: a.l_item_id
-      Left Join: Using a.l_orderkey = b.l_orderkey, a.l_item_id = b.l_item_id, a.l_description = b.l_description, a.l_extendedprice = b.l_extendedprice, a.price = b.price
-        SubqueryAlias: a
-          TableScan: lineitem
-        SubqueryAlias: b
-          TableScan: lineitem
+    Projection: __using_join_1.l_item_id
+      Projection: a.l_orderkey AS l_orderkey, a.l_item_id AS l_item_id, a.l_description AS l_description, a.l_extendedprice AS l_extendedprice, a.price AS price, a.l_orderkey, a.l_item_id, a.l_description, a.l_extendedprice, a.price, b.l_orderkey, b.l_item_id, b.l_description, b.l_extendedprice, b.price
+        Left Join: Using a.l_orderkey = b.l_orderkey, a.l_item_id = b.l_item_id, a.l_description = b.l_description, a.l_extendedprice = b.l_extendedprice, a.price = b.price
+          SubqueryAlias: a
+            TableScan: lineitem
+          SubqueryAlias: b
+            TableScan: lineitem
     "
     );
 }
@@ -1108,12 +1110,13 @@ fn natural_right_join() {
     assert_snapshot!(
         plan,
         @r"
-    Projection: a.l_item_id
-      Right Join: Using a.l_orderkey = b.l_orderkey, a.l_item_id = b.l_item_id, a.l_description = b.l_description, a.l_extendedprice = b.l_extendedprice, a.price = b.price
-        SubqueryAlias: a
-          TableScan: lineitem
-        SubqueryAlias: b
-          TableScan: lineitem
+    Projection: __using_join_1.l_item_id
+      Projection: b.l_orderkey AS l_orderkey, b.l_item_id AS l_item_id, b.l_description AS l_description, b.l_extendedprice AS l_extendedprice, b.price AS price, a.l_orderkey, a.l_item_id, a.l_description, a.l_extendedprice, a.price, b.l_orderkey, b.l_item_id, b.l_description, b.l_extendedprice, b.price
+        Right Join: Using a.l_orderkey = b.l_orderkey, a.l_item_id = b.l_item_id, a.l_description = b.l_description, a.l_extendedprice = b.l_extendedprice, a.price = b.price
+          SubqueryAlias: a
+            TableScan: lineitem
+          SubqueryAlias: b
+            TableScan: lineitem
     "
     );
 }
@@ -2756,11 +2759,12 @@ fn join_with_using() {
     assert_snapshot!(
         plan,
         @r"
-    Projection: person.first_name, person.id
-      Inner Join: Using person.id = person2.id
-        TableScan: person
-        SubqueryAlias: person2
+    Projection: person.first_name, __using_join_1.id
+      Projection: person.id AS id, person.id, person.first_name, person.last_name, person.age, person.state, person.salary, person.birth_date, person.😀, person2.id, person2.first_name, person2.last_name, person2.age, person2.state, person2.salary, person2.birth_date, person2.😀
+        Inner Join: Using person.id = person2.id
           TableScan: person
+          SubqueryAlias: person2
+            TableScan: person
     "
     );
 }
@@ -5151,11 +5155,12 @@ fn test_ambiguous_column_references_with_in_using_join() {
         plan,
         @r"
     Projection: p1.id, p1.age, p2.id
-      Inner Join: Using p1.id = p2.id
-        SubqueryAlias: p1
-          TableScan: person
-        SubqueryAlias: p2
-          TableScan: person
+      Projection: p1.id AS id, p1.id, p1.first_name, p1.last_name, p1.age, p1.state, p1.salary, p1.birth_date, p1.😀, p2.id, p2.first_name, p2.last_name, p2.age, p2.state, p2.salary, p2.birth_date, p2.😀
+        Inner Join: Using p1.id = p2.id
+          SubqueryAlias: p1
+            TableScan: person
+          SubqueryAlias: p2
+            TableScan: person
     "
     );
 }
@@ -5568,18 +5573,19 @@ fn test_using_join_wildcard_schema() {
 
     let sql = "SELECT * FROM orders o1 NATURAL JOIN orders o2";
     let plan = logical_plan(sql).unwrap();
-    // Only columns from one join side should be present
+    // Every column is a join key, so the wildcard lists each merged key once
+    // (LakeSoul patch: merged keys carry the reserved USING qualifier).
     let expected_fields = vec![
-        "o1.order_id".to_string(),
-        "o1.o_orderkey".to_string(),
-        "o1.o_custkey".to_string(),
-        "o1.o_orderstatus".to_string(),
-        "o1.customer_id".to_string(),
-        "o1.o_totalprice".to_string(),
-        "o1.o_item_id".to_string(),
-        "o1.qty".to_string(),
-        "o1.price".to_string(),
-        "o1.delivered".to_string(),
+        "__using_join_1.order_id".to_string(),
+        "__using_join_1.o_orderkey".to_string(),
+        "__using_join_1.o_custkey".to_string(),
+        "__using_join_1.o_orderstatus".to_string(),
+        "__using_join_1.customer_id".to_string(),
+        "__using_join_1.o_totalprice".to_string(),
+        "__using_join_1.o_item_id".to_string(),
+        "__using_join_1.qty".to_string(),
+        "__using_join_1.price".to_string(),
+        "__using_join_1.delivered".to_string(),
     ];
     assert_eq!(plan.schema().field_names(), expected_fields);
 
@@ -5591,7 +5597,7 @@ fn test_using_join_wildcard_schema() {
     assert_eq!(
         plan.schema().field_names(),
         [
-            "t1.id".to_string(),
+            "__using_join_1.id".to_string(),
             "t1.value1".to_string(),
             "t2.value2".to_string()
         ]
@@ -5603,12 +5609,13 @@ fn test_using_join_wildcard_schema() {
         t3 AS (SELECT 1 AS c, 2 AS d)
         SELECT * FROM t1 NATURAL JOIN t2 RIGHT JOIN t3 USING (c)";
     let plan = logical_plan(sql).unwrap();
+    // PostgreSQL lists the merged key first: c, a, b, d.
     assert_eq!(
         plan.schema().field_names(),
         [
-            "t1.a".to_string(),
+            "__using_join_2.c".to_string(),
+            "__using_join_1.a".to_string(),
             "t1.b".to_string(),
-            "t2.c".to_string(),
             "t3.d".to_string()
         ]
     );
@@ -5619,15 +5626,141 @@ fn test_using_join_wildcard_schema() {
         t3 AS (SELECT 1 AS c, 2 AS d)
         SELECT * FROM (SELECT * FROM t1 LEFT JOIN t2 USING(a)) NATURAL JOIN t3";
     let plan = logical_plan(sql).unwrap();
+    // PostgreSQL lists the merged key first: c, a, b, d.
     assert_eq!(
         plan.schema().field_names(),
         [
-            "t1.a".to_string(),
+            "__using_join_2.c".to_string(),
+            "__using_join_1.a".to_string(),
             "t1.b".to_string(),
-            "t2.c".to_string(),
             "t3.d".to_string()
         ]
     );
+}
+
+// LakeSoul patch: a USING / NATURAL join outputs one merged column per key, as
+// PostgreSQL does. The tests below plan without optimization.
+
+/// The merged key is the left key for INNER and LEFT joins, the right key for
+/// RIGHT joins and COALESCE(left, right) for FULL joins; the wildcard lists it
+/// first, then each side's other columns.
+#[test]
+fn using_join_merged_key_per_join_type() {
+    for (join, merged) in [
+        ("JOIN", "j1.j1_id AS j1_id"),
+        ("LEFT JOIN", "j1.j1_id AS j1_id"),
+        ("RIGHT JOIN", "j2.j1_id AS j1_id"),
+        (
+            "FULL JOIN",
+            "CASE WHEN j1.j1_id IS NOT NULL THEN j1.j1_id ELSE j2.j1_id END AS j1_id",
+        ),
+    ] {
+        let sql = format!(
+            "SELECT * FROM j1 {join} (SELECT j2_id AS j1_id, j2_string FROM j2) j2 USING (j1_id)"
+        );
+        let plan = logical_plan(&sql).unwrap();
+        assert_eq!(
+            plan.schema().field_names(),
+            ["__using_join_1.j1_id", "j1.j1_string", "j2.j2_string"],
+            "{join}"
+        );
+        let display = plan.display_indent().to_string();
+        assert!(
+            display.contains(&format!("Projection: {merged}, j1.j1_id, j1.j1_string")),
+            "{join}: {display}"
+        );
+    }
+}
+
+/// An unqualified key names the merged column in every clause, a qualified one
+/// keeps its own side's value, and a NATURAL join lists its keys in the left
+/// input's order.
+#[test]
+fn using_join_merged_key_resolution() {
+    let sql = "SELECT j1_id, j1.j1_id, j2.j1_id FROM j1 FULL JOIN \
+               (SELECT j2_id AS j1_id FROM j2) j2 USING (j1_id) \
+               WHERE j1_id > 1 GROUP BY j1_id, j1.j1_id, j2.j1_id ORDER BY j1_id";
+    let plan = logical_plan(sql).unwrap();
+    assert_eq!(
+        plan.schema().field_names(),
+        ["__using_join_1.j1_id", "j1.j1_id", "j2.j1_id"]
+    );
+    let display = plan.display_indent().to_string();
+    assert!(
+        display.contains("Filter: __using_join_1.j1_id > Int64(1)"),
+        "{display}"
+    );
+
+    // Inside a subquery the merged key is found before an outer column of the
+    // same name.
+    let sql = "SELECT o.j1_id FROM j1 o WHERE EXISTS (SELECT 1 FROM j1 a JOIN \
+               (SELECT j2_id AS j1_id FROM j2) b USING (j1_id) WHERE j1_id > 1)";
+    let display = logical_plan(sql).unwrap().display_indent().to_string();
+    assert!(
+        display.contains("Filter: __using_join_1.j1_id > Int64(1)"),
+        "{display}"
+    );
+
+    let sql = "SELECT * FROM (SELECT j1_string AS s, j1_id AS i FROM j1) a \
+               NATURAL JOIN (SELECT j1_id AS i, j1_string AS s FROM j1) b";
+    let plan = logical_plan(sql).unwrap();
+    assert_eq!(
+        plan.schema().field_names(),
+        ["__using_join_1.s", "__using_join_1.i"]
+    );
+}
+
+/// An aliased join exposes the merged keys and each side's other columns, and
+/// keys of different types merge to their common type.
+#[test]
+fn using_join_merged_key_alias_and_type() {
+    let sql = "SELECT * FROM (j1 JOIN (SELECT j2_id AS j1_id, j2_string FROM j2) b \
+               USING (j1_id)) AS j";
+    let plan = logical_plan(sql).unwrap();
+    assert_eq!(
+        plan.schema().field_names(),
+        ["j.j1_id", "j.j1_string", "j.j2_string"]
+    );
+    let plan = logical_plan(
+        "SELECT j.j1_id FROM (j1 JOIN (SELECT j2_id AS j1_id FROM j2) b USING (j1_id)) AS j",
+    )
+    .unwrap();
+    assert_eq!(plan.schema().field_names(), ["j.j1_id"]);
+
+    let sql = "SELECT j1_id FROM j1 JOIN \
+               (SELECT CAST(j2_id AS BIGINT) AS j1_id FROM j2) b USING (j1_id)";
+    let plan = logical_plan(sql).unwrap();
+    assert_eq!(plan.schema().field(0).data_type(), &DataType::Int64);
+}
+
+/// A chained join matches on the merged key of the join before it, and each
+/// join's merged keys get their own qualifier.
+#[test]
+fn using_join_merged_key_chain() {
+    let sql = "SELECT * FROM j1 FULL JOIN (SELECT j2_id AS j1_id FROM j2) b USING (j1_id) \
+               FULL JOIN (SELECT j3_id AS j1_id FROM j3) c USING (j1_id)";
+    let plan = logical_plan(sql).unwrap();
+    assert_eq!(
+        plan.schema().field_names(),
+        ["__using_join_2.j1_id", "j1.j1_string"]
+    );
+    let display = plan.display_indent().to_string();
+    assert!(
+        display.contains(
+            "CASE WHEN __using_join_1.j1_id IS NOT NULL THEN __using_join_1.j1_id ELSE c.j1_id END AS j1_id"
+        ),
+        "{display}"
+    );
+
+    // Two merged keys of the same name that the outer join does not merge
+    // stay apart; naming one unqualified is ambiguous.
+    let sql = "SELECT j1_string FROM (j1 JOIN (SELECT j2_id AS j1_id FROM j2) b USING (j1_id)) \
+               CROSS JOIN (j3 JOIN (SELECT j3_id AS j1_id FROM j3) d ON j3.j3_id = d.j1_id)";
+    logical_plan(sql).unwrap();
+    let sql = "SELECT j1_id FROM (j1 JOIN (SELECT j2_id AS j1_id FROM j2) b USING (j1_id)) \
+               CROSS JOIN (j1 AS e JOIN (SELECT j2_id AS j1_id FROM j2) f USING (j1_id))";
+    let err = logical_plan(sql).unwrap_err().strip_backtrace();
+    assert!(err.contains("Ambiguous reference"), "{err}");
 }
 
 #[test]

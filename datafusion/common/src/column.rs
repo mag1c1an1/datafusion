@@ -25,6 +25,25 @@ use arrow::datatypes::{Field, FieldRef};
 use std::collections::HashSet;
 use std::fmt;
 
+/// Qualifier prefix of the merged key columns of a SQL `USING` / `NATURAL`
+/// join (LakeSoul patch).
+///
+/// Such a join outputs one merged column per key, as PostgreSQL does: the left
+/// key for `INNER` and `LEFT` joins, the right key for `RIGHT` joins and
+/// `COALESCE(left, right)` for `FULL` joins. The SQL planner projects it
+/// under a reserved qualifier `__using_join_<n>`, because a schema cannot hold
+/// an unqualified `k` next to the qualified `a.k` and `b.k` that
+/// `a.k`-style references still need. An unqualified name that matches one
+/// merged key and other fields resolves to the merged key.
+pub const USING_MERGED_KEY_QUALIFIER_PREFIX: &str = "__using_join_";
+
+/// Whether `qualifier` is the reserved qualifier of a merged `USING` key; see
+/// [`USING_MERGED_KEY_QUALIFIER_PREFIX`].
+pub fn is_using_merged_key_qualifier(qualifier: &TableReference) -> bool {
+    matches!(qualifier, TableReference::Bare { table }
+        if table.starts_with(USING_MERGED_KEY_QUALIFIER_PREFIX))
+}
+
 /// A named reference to a qualified field in a schema.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Column {
@@ -251,6 +270,18 @@ impl Column {
                     // In this case, both `t1.id` and `t2.id` will match unqualified column `id`.
                     // We will use the relation from the first matched field to normalize self.
 
+                    // The merged key of a SQL USING / NATURAL join hides the
+                    // key columns it was merged from.
+                    let merged = qualified_fields
+                        .iter()
+                        .filter(|(qualifier, _)| {
+                            qualifier.is_some_and(is_using_merged_key_qualifier)
+                        })
+                        .collect::<Vec<_>>();
+                    if let [merged] = merged.as_slice() {
+                        return Ok(Column::from(**merged));
+                    }
+
                     // Compare matched fields with one USING JOIN clause at a time
                     let columns = schema_level
                         .iter()
@@ -391,6 +422,43 @@ mod tests {
         );
         let schema = Arc::new(schema_builder.finish());
         DFSchema::try_from_qualified_schema(qualifier, &schema)
+    }
+
+    /// LakeSoul patch: the merged key of a SQL USING / NATURAL join hides the
+    /// key columns it was merged from; two merged keys stay ambiguous.
+    #[test]
+    fn normalize_prefers_one_merged_using_key() -> Result<()> {
+        let merged = create_qualified_schema("__using_join_1", vec!["k"])?;
+        let left = create_qualified_schema("a", vec!["k", "x"])?;
+        let right = create_qualified_schema("b", vec!["k"])?;
+        let joined = merged.join(&left)?.join(&right)?;
+        let column = Column::from_name("k")
+            .normalize_with_schemas_and_ambiguity_check(&[&[&joined]], &[])?;
+        assert_eq!(column, Column::new(Some("__using_join_1"), "k"));
+        assert!(is_using_merged_key_qualifier(&TableReference::bare(
+            "__using_join_12"
+        )));
+        assert!(!is_using_merged_key_qualifier(&TableReference::partial(
+            "s",
+            "__using_join_1"
+        )));
+
+        let other = create_qualified_schema("__using_join_2", vec!["k"])?;
+        let both = joined.join(&other)?;
+        let error = Column::from_name("k")
+            .normalize_with_schemas_and_ambiguity_check(&[&[&both]], &[])
+            .unwrap_err();
+        assert!(
+            error
+                .strip_backtrace()
+                .contains("Ambiguous reference to unqualified field k"),
+            "{error}"
+        );
+
+        let (qualifier, _) = joined.qualified_field_with_unqualified_name("k")?;
+        assert_eq!(qualifier, Some(&TableReference::bare("__using_join_1")));
+        assert!(both.qualified_field_with_unqualified_name("k").is_err());
+        Ok(())
     }
 
     #[test]

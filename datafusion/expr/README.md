@@ -27,6 +27,23 @@ Most projects should use the [`datafusion`] crate directly, which re-exports
 this module. If you are already using the [`datafusion`] crate, there is no
 reason to use this crate directly in your project as well.
 
+## LakeSoul 55.2.0 patch branch
+
+The `feature/lakesoul-55.2` branch patches this crate together with
+`datafusion-sql` and `datafusion-physical-plan`; see the `datafusion-sql`
+README for the branch layout. This crate carries:
+
+- An unqualified wildcard over a `USING` / `NATURAL` join whose merged keys are
+  projected (`__using_join_<n>`, see `datafusion-common`) lists each merged key
+  without the key columns it was merged from
+  (`expand_wildcard` / `exclude_using_columns`). Plans without merged keys are
+  unchanged.
+
+Like the other patched crates, the manifest uses the published 55.2.0 registry
+dependency layout, so the consuming application keeps one shared set of
+DataFusion types from crates.io. The patch can be dropped together with the
+`datafusion-sql` `USING` / `NATURAL` join patch.
+
 [apache arrow]: https://arrow.apache.org/
 [apache datafusion]: https://datafusion.apache.org/
 [`datafusion`]: https://crates.io/crates/datafusion

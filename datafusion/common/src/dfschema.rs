@@ -26,7 +26,7 @@ use std::sync::{Arc, LazyLock};
 use crate::error::{_plan_err, _schema_err, DataFusionError, Result};
 use crate::{
     Column, FunctionalDependencies, SchemaError, TableReference, field_not_found,
-    unqualified_field_not_found,
+    is_using_merged_key_qualifier, unqualified_field_not_found,
 };
 
 use arrow::compute::can_cast_types;
@@ -530,7 +530,21 @@ impl DFSchema {
                     .filter(|(q, _)| q.is_none())
                     .collect::<Vec<_>>();
                 if fields_without_qualifier.len() == 1 {
-                    Ok((fields_without_qualifier[0].0, fields_without_qualifier[0].1))
+                    return Ok((
+                        fields_without_qualifier[0].0,
+                        fields_without_qualifier[0].1,
+                    ));
+                }
+                // The merged key of a SQL USING / NATURAL join hides the key
+                // columns it was merged from (LakeSoul patch).
+                let merged = matches
+                    .iter()
+                    .filter(|(qualifier, _)| {
+                        qualifier.is_some_and(is_using_merged_key_qualifier)
+                    })
+                    .collect::<Vec<_>>();
+                if let [merged] = merged.as_slice() {
+                    Ok((merged.0, merged.1))
                 } else {
                     _schema_err!(SchemaError::AmbiguousReference {
                         field: Box::new(Column::new_unqualified(name.to_string()))

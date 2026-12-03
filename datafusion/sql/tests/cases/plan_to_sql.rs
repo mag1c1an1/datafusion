@@ -118,6 +118,8 @@ fn roundtrip_statement() -> Result<()> {
             "select 1 limit 0;",
             "select ta.j1_id from j1 ta join (select 1 as j1_id) tb on ta.j1_id = tb.j1_id;",
             "select ta.j1_id from j1 ta join (select 1 as j1_id) tb using (j1_id);",
+            "select j1_id, ta.j1_id, tb.j1_id from j1 ta full join (select 1 as j1_id) tb using (j1_id) where j1_id > 1;",
+            "select * from j1 ta right join (select 1 as j1_id, 'x' as s) tb using (j1_id) full join (select 2 as j1_id) tc using (j1_id);",
             "select ta.j1_id from j1 ta join (select 1 as j1_id) tb on ta.j1_id = tb.j1_id where ta.j1_id > 1;",
             "select ta.j1_id from (select 1 as j1_id) ta;",
             "select ta.j1_id from j1 ta;",

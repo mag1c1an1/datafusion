@@ -35,7 +35,8 @@ use datafusion_common::tree_node::{
 use datafusion_common::utils::get_at_indices;
 use datafusion_common::{
     Column, DFSchema, DFSchemaRef, DataFusionError, Diagnostic, HashMap, Result, Span,
-    TableReference, internal_err, plan_datafusion_err, plan_err,
+    TableReference, internal_err, is_using_merged_key_qualifier, plan_datafusion_err,
+    plan_err,
 };
 
 #[cfg(not(feature = "sql"))]
@@ -412,6 +413,19 @@ fn get_exprs_except_skipped(
 /// This function returns the duplicate columns that should be excluded.
 fn exclude_using_columns(plan: &LogicalPlan) -> Result<HashSet<Column>> {
     let output_columns: HashSet<_> = plan.schema().columns().iter().cloned().collect();
+    // A SQL USING / NATURAL join outputs a merged column per key (LakeSoul
+    // patch); the wildcard then lists it alone, without the key columns it was
+    // merged from.
+    let merged_keys: HashSet<&str> = output_columns
+        .iter()
+        .filter(|column| {
+            column
+                .relation
+                .as_ref()
+                .is_some_and(is_using_merged_key_qualifier)
+        })
+        .map(|column| column.name.as_str())
+        .collect();
     let mut excluded = HashSet::new();
     for cols in plan.using_columns()? {
         // `using_columns()` returns join columns from both sides regardless of
@@ -432,7 +446,15 @@ fn exclude_using_columns(plan: &LogicalPlan) -> Result<HashSet<Column>> {
         // duplicates to the excluded set.
         let mut seen_names = HashSet::new();
         for col in cols {
-            if seen_names.contains(col.name.as_str()) {
+            if merged_keys.contains(col.name.as_str()) {
+                if !col
+                    .relation
+                    .as_ref()
+                    .is_some_and(is_using_merged_key_qualifier)
+                {
+                    excluded.insert(col);
+                }
+            } else if seen_names.contains(col.name.as_str()) {
                 excluded.insert(col); // exclude columns with already seen name
             } else {
                 seen_names.insert(col.name.clone()); // mark column name as seen

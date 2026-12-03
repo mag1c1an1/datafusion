@@ -38,8 +38,8 @@ The `feature/lakesoul-55.2` branch is stacked on the LakeSoul
 `datafusion-physical-plan` patch (`feature/lakesoul-physical-plan-55.2`), which
 is based on the upstream `55.2.0` tag
 (`500744d5c25499055e3b2ca46b022bc425989203`). One immutable revision of this
-branch therefore patches both `datafusion-physical-plan` and `datafusion-sql`.
-This crate carries:
+branch therefore patches `datafusion-physical-plan`, `datafusion-sql`,
+`datafusion-common` and `datafusion-expr`. This crate carries:
 
 - Multiset `INTERSECT ALL` / `EXCEPT ALL` (lakesoul-io/LakeSoul#1320,
   upstream apache/datafusion#12955 and apache/datafusion#12956). A row that
@@ -51,6 +51,24 @@ This crate carries:
   following apache/datafusion#25767. It uses the built-in `count` and `range`
   implementations, so user functions with the same names cannot change the
   result. Distinct `INTERSECT` / `EXCEPT` plans are unchanged.
+- `USING` / `NATURAL` joins output one merged column per join key, as in
+  PostgreSQL (upstream apache/datafusion#22881, whose draft fix
+  apache/datafusion#22998 keeps DataFusion's column order). The
+  merged key is the left key for `INNER` and `LEFT` joins, the right key for
+  `RIGHT` joins and `COALESCE(left, right)` for `FULL` joins, so right-only
+  rows keep their key. The planner projects the merged keys first, under a
+  reserved qualifier `__using_join_<n>`, followed by every input column:
+  `SELECT *` lists the merged keys, then each side's other columns; an
+  unqualified key name means the merged key in every clause, also inside a
+  subquery whose outer query has a column of that name; `a.k` keeps its own
+  side's value; a chained join matches on the previous join's merged key; a
+  `NATURAL` join takes its keys in the left input's order; keys of different
+  types merge to their common type (as for `UNION`); an aliased join
+  `(a JOIN b USING (k)) AS j` exposes `j.k` and each side's other columns.
+  The unparser treats
+  the merged-key projection as transparent and writes merged keys unqualified,
+  so planning the SQL again rebuilds the same projection. This needs the
+  `datafusion-common` and `datafusion-expr` patches of the same revision.
 
 Only SQL planning changes: `LogicalPlanBuilder::intersect` / `except` (used
 by the DataFrame API and the Substrait consumer) keep the old membership
@@ -65,7 +83,10 @@ added to the published manifest is `datafusion-functions-aggregate`, which is
 already part of every DataFusion dependency graph.
 
 The patch can be dropped once the consuming DataFusion release plans
-`INTERSECT ALL` / `EXCEPT ALL` with multiset semantics.
+`INTERSECT ALL` / `EXCEPT ALL` with multiset semantics and merges `USING` /
+`NATURAL` join keys as PostgreSQL does. Semi and anti joins, and plans built
+with `LogicalPlanBuilder::join_using` directly (the DataFrame API, the Substrait
+consumer), keep the old output.
 
 ## Example Usage
 

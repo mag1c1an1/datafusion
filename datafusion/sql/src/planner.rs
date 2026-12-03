@@ -18,6 +18,7 @@
 //! [`SqlToRel`]: SQL Query Planner (produces [`LogicalPlan`] from SQL AST)
 use std::collections::HashMap;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::vec;
 
@@ -276,6 +277,10 @@ pub struct PlannerContext {
     set_expr_left_schema: Option<DFSchemaRef>,
     /// The parameters of all lambdas seen so far
     lambda_parameters: HashMap<String, FieldRef>,
+    /// Numbers the reserved qualifiers of USING / NATURAL join merged keys
+    /// (LakeSoul patch). Clones share it, so the subqueries of one statement
+    /// get distinct numbers.
+    using_join_ids: Arc<AtomicUsize>,
 }
 
 impl Default for PlannerContext {
@@ -295,7 +300,14 @@ impl PlannerContext {
             create_table_schema: None,
             set_expr_left_schema: None,
             lambda_parameters: HashMap::new(),
+            using_join_ids: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// The next number for the reserved qualifier of a USING / NATURAL join's
+    /// merged keys; see [`datafusion_common::USING_MERGED_KEY_QUALIFIER_PREFIX`].
+    pub(crate) fn next_using_join_id(&self) -> usize {
+        self.using_join_ids.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     /// Update the PlannerContext with provided prepare_param_data_types
