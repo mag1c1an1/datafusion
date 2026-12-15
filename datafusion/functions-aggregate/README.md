@@ -27,6 +27,25 @@ Most projects should use the [`datafusion`] crate directly, which re-exports
 this module. If you are already using the [`datafusion`] crate, there is no
 reason to use this crate directly in your project as well.
 
+
+## LakeSoul 55.2.0 patch branch
+
+The `feature/lakesoul-55.2` branch patches this crate together with
+`datafusion-sql`, `datafusion-common`, `datafusion-expr` and
+`datafusion-physical-plan`; see the `datafusion-sql` README for the branch
+layout. This crate carries:
+
+- Sliding-window support for `bool_and` and `bool_or`: their accumulators count
+  non-null true/false inputs, implement `retract_batch` and report
+  `supports_retract_batch()`, so bounded frames such as
+  `ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING` evaluate instead of failing with
+  "`retract_batch` is not implemented". An all-NULL or empty frame still
+  returns NULL.
+
+Like the other patched crates, the manifest uses the published 55.2.0 registry
+dependency layout, so the consuming application keeps one shared set of
+DataFusion types from crates.io.
+
 [apache arrow]: https://arrow.apache.org/
 [apache datafusion]: https://datafusion.apache.org/
 [`datafusion`]: https://crates.io/crates/datafusion
