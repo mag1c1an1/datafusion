@@ -6,14 +6,12 @@
 
 use std::mem::size_of_val;
 
+use arrow::array::Array;
 use arrow::array::ArrayRef;
 use arrow::array::BooleanArray;
-use arrow::compute::bool_and as compute_bool_and;
-use arrow::compute::bool_or as compute_bool_or;
 use arrow::datatypes::Field;
 use arrow::datatypes::{DataType, FieldRef};
 
-use datafusion_common::internal_err;
 use datafusion_common::{Result, ScalarValue};
 use datafusion_common::{downcast_value, not_impl_err};
 use datafusion_expr::DistinctHandling;
@@ -26,41 +24,6 @@ use datafusion_expr::{
 
 use datafusion_functions_aggregate_common::aggregate::groups_accumulator::bool_op::BooleanGroupsAccumulator;
 use datafusion_macros::user_doc;
-
-// returns the new value after bool_and/bool_or with the new values, taking nullability into account
-macro_rules! typed_bool_and_or_batch {
-    ($VALUES:expr, $ARRAYTYPE:ident, $SCALAR:ident, $OP:ident) => {{
-        let array = downcast_value!($VALUES, $ARRAYTYPE);
-        let delta = $OP(array);
-        Ok(ScalarValue::$SCALAR(delta))
-    }};
-}
-
-// bool_and/bool_or the array and returns a ScalarValue of its corresponding type.
-macro_rules! bool_and_or_batch {
-    ($VALUES:expr, $OP:ident) => {{
-        match $VALUES.data_type() {
-            DataType::Boolean => {
-                typed_bool_and_or_batch!($VALUES, BooleanArray, Boolean, $OP)
-            }
-            e => {
-                return internal_err!(
-                    "Bool and/Bool or is not expected to receive the type {e:?}"
-                );
-            }
-        }
-    }};
-}
-
-/// dynamically-typed bool_and(array) -> ScalarValue
-fn bool_and_batch(values: &ArrayRef) -> Result<ScalarValue> {
-    bool_and_or_batch!(values, compute_bool_and)
-}
-
-/// dynamically-typed bool_or(array) -> ScalarValue
-fn bool_or_batch(values: &ArrayRef) -> Result<ScalarValue> {
-    bool_and_or_batch!(values, compute_bool_or)
-}
 
 make_udaf_expr_and_func!(
     BoolAnd,
@@ -180,23 +143,35 @@ impl AggregateUDFImpl for BoolAnd {
 
 #[derive(Debug, Default)]
 struct BoolAndAccumulator {
-    acc: Option<bool>,
+    /// Number of non-null `true` values currently in the accumulator.
+    true_count: u64,
+    /// Number of non-null `false` values currently in the accumulator.
+    false_count: u64,
+}
+
+impl BoolAndAccumulator {
+    fn value_counts(values: &ArrayRef) -> Result<(u64, u64)> {
+        let array = downcast_value!(values, BooleanArray);
+        let non_null = (array.len() - array.null_count()) as u64;
+        let true_count = array.true_count() as u64;
+        Ok((true_count, non_null - true_count))
+    }
 }
 
 impl Accumulator for BoolAndAccumulator {
     fn update_batch(&mut self, values: &[ArrayRef]) -> Result<()> {
-        let values = &values[0];
-        self.acc = match (self.acc, bool_and_batch(values)?) {
-            (None, ScalarValue::Boolean(v)) => v,
-            (Some(v), ScalarValue::Boolean(None)) => Some(v),
-            (Some(a), ScalarValue::Boolean(Some(b))) => Some(a && b),
-            _ => unreachable!(),
-        };
+        let (true_count, false_count) = Self::value_counts(&values[0])?;
+        self.true_count += true_count;
+        self.false_count += false_count;
         Ok(())
     }
 
     fn evaluate(&mut self) -> Result<ScalarValue> {
-        Ok(ScalarValue::Boolean(self.acc))
+        let non_null = self.true_count + self.false_count;
+        // PostgreSQL returns NULL when the frame has no non-null input.
+        Ok(ScalarValue::Boolean(
+            (non_null > 0).then_some(self.false_count == 0),
+        ))
     }
 
     fn size(&self) -> usize {
@@ -204,11 +179,22 @@ impl Accumulator for BoolAndAccumulator {
     }
 
     fn state(&mut self) -> Result<Vec<ScalarValue>> {
-        Ok(vec![ScalarValue::Boolean(self.acc)])
+        Ok(vec![self.evaluate()?])
     }
 
     fn merge_batch(&mut self, states: &[ArrayRef]) -> Result<()> {
         self.update_batch(states)
+    }
+
+    fn retract_batch(&mut self, values: &[ArrayRef]) -> Result<()> {
+        let (true_count, false_count) = Self::value_counts(&values[0])?;
+        self.true_count = self.true_count.saturating_sub(true_count);
+        self.false_count = self.false_count.saturating_sub(false_count);
+        Ok(())
+    }
+
+    fn supports_retract_batch(&self) -> bool {
+        true
     }
 }
 
@@ -315,23 +301,35 @@ impl AggregateUDFImpl for BoolOr {
 
 #[derive(Debug, Default)]
 struct BoolOrAccumulator {
-    acc: Option<bool>,
+    /// Number of non-null `true` values currently in the accumulator.
+    true_count: u64,
+    /// Number of non-null `false` values currently in the accumulator.
+    false_count: u64,
+}
+
+impl BoolOrAccumulator {
+    fn value_counts(values: &ArrayRef) -> Result<(u64, u64)> {
+        let array = downcast_value!(values, BooleanArray);
+        let non_null = (array.len() - array.null_count()) as u64;
+        let true_count = array.true_count() as u64;
+        Ok((true_count, non_null - true_count))
+    }
 }
 
 impl Accumulator for BoolOrAccumulator {
     fn update_batch(&mut self, values: &[ArrayRef]) -> Result<()> {
-        let values = &values[0];
-        self.acc = match (self.acc, bool_or_batch(values)?) {
-            (None, ScalarValue::Boolean(v)) => v,
-            (Some(v), ScalarValue::Boolean(None)) => Some(v),
-            (Some(a), ScalarValue::Boolean(Some(b))) => Some(a || b),
-            _ => unreachable!(),
-        };
+        let (true_count, false_count) = Self::value_counts(&values[0])?;
+        self.true_count += true_count;
+        self.false_count += false_count;
         Ok(())
     }
 
     fn evaluate(&mut self) -> Result<ScalarValue> {
-        Ok(ScalarValue::Boolean(self.acc))
+        let non_null = self.true_count + self.false_count;
+        // PostgreSQL returns NULL when the frame has no non-null input.
+        Ok(ScalarValue::Boolean(
+            (non_null > 0).then_some(self.true_count > 0),
+        ))
     }
 
     fn size(&self) -> usize {
@@ -339,10 +337,90 @@ impl Accumulator for BoolOrAccumulator {
     }
 
     fn state(&mut self) -> Result<Vec<ScalarValue>> {
-        Ok(vec![ScalarValue::Boolean(self.acc)])
+        Ok(vec![self.evaluate()?])
     }
 
     fn merge_batch(&mut self, states: &[ArrayRef]) -> Result<()> {
         self.update_batch(states)
+    }
+
+    fn retract_batch(&mut self, values: &[ArrayRef]) -> Result<()> {
+        let (true_count, false_count) = Self::value_counts(&values[0])?;
+        self.true_count = self.true_count.saturating_sub(true_count);
+        self.false_count = self.false_count.saturating_sub(false_count);
+        Ok(())
+    }
+
+    fn supports_retract_batch(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn bools(values: Vec<Option<bool>>) -> ArrayRef {
+        Arc::new(BooleanArray::from(values))
+    }
+
+    #[test]
+    fn bool_and_retracts_and_ignores_nulls() -> Result<()> {
+        let mut acc = BoolAndAccumulator::default();
+        assert!(acc.supports_retract_batch());
+        assert_eq!(acc.evaluate()?, ScalarValue::Boolean(None));
+
+        acc.update_batch(&[bools(vec![Some(true), None, Some(true)])])?;
+        assert_eq!(acc.evaluate()?, ScalarValue::Boolean(Some(true)));
+
+        acc.update_batch(&[bools(vec![Some(false), Some(true)])])?;
+        assert_eq!(acc.evaluate()?, ScalarValue::Boolean(Some(false)));
+
+        acc.retract_batch(&[bools(vec![Some(false), Some(true)])])?;
+        assert_eq!(acc.evaluate()?, ScalarValue::Boolean(Some(true)));
+
+        acc.retract_batch(&[bools(vec![Some(true), None, Some(true)])])?;
+        assert_eq!(acc.evaluate()?, ScalarValue::Boolean(None));
+        Ok(())
+    }
+
+    #[test]
+    fn bool_or_retracts_and_ignores_nulls() -> Result<()> {
+        let mut acc = BoolOrAccumulator::default();
+        assert!(acc.supports_retract_batch());
+        assert_eq!(acc.evaluate()?, ScalarValue::Boolean(None));
+
+        acc.update_batch(&[bools(vec![Some(false), None, Some(false)])])?;
+        assert_eq!(acc.evaluate()?, ScalarValue::Boolean(Some(false)));
+
+        acc.update_batch(&[bools(vec![Some(true), Some(false)])])?;
+        assert_eq!(acc.evaluate()?, ScalarValue::Boolean(Some(true)));
+
+        acc.retract_batch(&[bools(vec![Some(true), Some(false)])])?;
+        assert_eq!(acc.evaluate()?, ScalarValue::Boolean(Some(false)));
+
+        acc.retract_batch(&[bools(vec![Some(false), None, Some(false)])])?;
+        assert_eq!(acc.evaluate()?, ScalarValue::Boolean(None));
+        Ok(())
+    }
+
+    #[test]
+    fn bool_aggregates_merge_boolean_states() -> Result<()> {
+        let states = bools(vec![Some(true), Some(false), None]);
+
+        let mut and = BoolAndAccumulator::default();
+        and.merge_batch(std::slice::from_ref(&states))?;
+        assert_eq!(and.evaluate()?, ScalarValue::Boolean(Some(false)));
+
+        let mut or = BoolOrAccumulator::default();
+        or.merge_batch(std::slice::from_ref(&states))?;
+        assert_eq!(or.evaluate()?, ScalarValue::Boolean(Some(true)));
+
+        let empty_states = bools(vec![None]);
+        let mut empty = BoolAndAccumulator::default();
+        empty.merge_batch(&[empty_states])?;
+        assert_eq!(empty.evaluate()?, ScalarValue::Boolean(None));
+        Ok(())
     }
 }
