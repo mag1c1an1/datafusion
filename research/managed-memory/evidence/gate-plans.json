@@ -1,0 +1,77 @@
+{
+  "order/lab/1024/single": {
+    "error": null,
+    "plan": "SortExec: expr=[w@0 ASC NULLS LAST], preserve_partitioning=[false]\n  ProjectionExec: expr=[v@0 + 1 as w]\n    FilterExec: v@0 % 2 = 0\n      DataSourceExec: partitions=1, partition_sizes=[1]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0 ORDER BY w"
+  },
+  "order/lab/1024/tiny": {
+    "error": null,
+    "plan": "SortExec: expr=[w@0 ASC NULLS LAST], preserve_partitioning=[false]\n  ProjectionExec: expr=[v@0 + 1 as w]\n    FilterExec: v@0 % 2 = 0\n      DataSourceExec: partitions=1, partition_sizes=[9472]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0 ORDER BY w"
+  },
+  "order/lab/32/single": {
+    "error": null,
+    "plan": "SortExec: expr=[w@0 ASC NULLS LAST], preserve_partitioning=[false]\n  ProjectionExec: expr=[v@0 + 1 as w]\n    FilterExec: v@0 % 2 = 0\n      DataSourceExec: partitions=1, partition_sizes=[1]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0 ORDER BY w"
+  },
+  "order/native/1024/single": {
+    "error": null,
+    "plan": "SortExec: expr=[w@0 ASC NULLS LAST], preserve_partitioning=[false]\n  ProjectionExec: expr=[v@0 + 1 as w]\n    FilterExec: v@0 % 2 = 0\n      DataSourceExec: partitions=1, partition_sizes=[1]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0 ORDER BY w"
+  },
+  "order/native/1024/tiny": {
+    "error": null,
+    "plan": "SortExec: expr=[w@0 ASC NULLS LAST], preserve_partitioning=[false]\n  ProjectionExec: expr=[v@0 + 1 as w]\n    FilterExec: v@0 % 2 = 0\n      DataSourceExec: partitions=1, partition_sizes=[9472]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0 ORDER BY w"
+  },
+  "order/native/32/single": {
+    "error": null,
+    "plan": "SortExec: expr=[w@0 ASC NULLS LAST], preserve_partitioning=[false]\n  ProjectionExec: expr=[v@0 + 1 as w]\n    FilterExec: v@0 % 2 = 0\n      DataSourceExec: partitions=1, partition_sizes=[1]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0 ORDER BY w"
+  },
+  "order/native_small/32/single": {
+    "error": "Not enough memory to continue external sort. Consider increasing the memory limit config: 'datafusion.runtime.memory_limit', or decreasing the config: 'datafusion.execution.sort_spill_reservation_bytes'.\ncaused by\nResources exhausted: Failed to allocate additional 256.0 KB for ExternalSorterMerge[0] with 0.0 B already allocated for this reservation - 23.1 KB remain available for the total memory pool: greedy(used: 0.0 B, pool_size: 23.1 KB)",
+    "plan": "SortExec: expr=[w@0 ASC NULLS LAST], preserve_partitioning=[false]\n  ProjectionExec: expr=[v@0 + 1 as w]\n    FilterExec: v@0 % 2 = 0\n      DataSourceExec: partitions=1, partition_sizes=[1]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0 ORDER BY w"
+  },
+  "order/short/32/single": {
+    "error": "Resources exhausted: page admission failed (Query)",
+    "plan": "SortExec: expr=[w@0 ASC NULLS LAST], preserve_partitioning=[false]\n  ProjectionExec: expr=[v@0 + 1 as w]\n    FilterExec: v@0 % 2 = 0\n      DataSourceExec: partitions=1, partition_sizes=[1]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0 ORDER BY w"
+  },
+  "project/lab/1024/single": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[v@0 + 1 as w]\n  FilterExec: v@0 % 2 = 0\n    DataSourceExec: partitions=1, partition_sizes=[1]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0"
+  },
+  "project/lab/1024/tiny": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[v@0 + 1 as w]\n  FilterExec: v@0 % 2 = 0\n    DataSourceExec: partitions=1, partition_sizes=[9472]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0"
+  },
+  "project/lab/32/single": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[v@0 + 1 as w]\n  FilterExec: v@0 % 2 = 0\n    DataSourceExec: partitions=1, partition_sizes=[1]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0"
+  },
+  "project/native/1024/single": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[v@0 + 1 as w]\n  FilterExec: v@0 % 2 = 0\n    DataSourceExec: partitions=1, partition_sizes=[1]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0"
+  },
+  "project/native/1024/tiny": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[v@0 + 1 as w]\n  FilterExec: v@0 % 2 = 0\n    DataSourceExec: partitions=1, partition_sizes=[9472]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0"
+  },
+  "project/native/32/single": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[v@0 + 1 as w]\n  FilterExec: v@0 % 2 = 0\n    DataSourceExec: partitions=1, partition_sizes=[1]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0"
+  },
+  "project/short/32/single": {
+    "error": "Resources exhausted: page admission failed (Query)",
+    "plan": "ProjectionExec: expr=[v@0 + 1 as w]\n  FilterExec: v@0 % 2 = 0\n    DataSourceExec: partitions=1, partition_sizes=[1]\n",
+    "sql": "SELECT v+1 AS w FROM t WHERE v%2=0"
+  }
+}

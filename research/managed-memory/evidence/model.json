@@ -1,0 +1,105 @@
+{
+  "direct": {
+    "drained_states": 1,
+    "edges": 8452,
+    "states": 1828,
+    "states_with_cleanup_path": 1828
+  },
+  "fail_fast": {
+    "drained_states": 3,
+    "edges": 22,
+    "states": 19,
+    "states_with_cleanup_path": 19
+  },
+  "negative_controls": {
+    "alias_drop": {
+      "shortest_steps": [
+        "authorize old",
+        "allocate old",
+        "publish old",
+        "alias old",
+        "drop one old"
+      ],
+      "violation": "live allocation without sufficient charge"
+    },
+    "delta_move": {
+      "shortest_steps": [
+        "authorize old",
+        "allocate old",
+        "publish old",
+        "charge only growth and allocate new"
+      ],
+      "violation": "live allocation without sufficient charge"
+    },
+    "double_count": {
+      "shortest_steps": [
+        "authorize old",
+        "allocate old",
+        "publish old",
+        "alias old"
+      ],
+      "violation": "missing or duplicate permit"
+    },
+    "early_free": {
+      "shortest_steps": [
+        "authorize old",
+        "allocate old",
+        "publish old",
+        "drop final old"
+      ],
+      "violation": "live allocation without sufficient charge"
+    },
+    "floor_rollback": {
+      "shortest_steps": [
+        "request 0 size 3 grow 2",
+        "reclaim 1",
+        "rollback 0 release 2"
+      ],
+      "violation": "active floor or in-flight use lost"
+    },
+    "premature_retirement": {
+      "shortest_steps": [
+        "authorize old",
+        "allocate old",
+        "publish old",
+        "retire q0"
+      ],
+      "violation": "live allocation without sufficient charge"
+    },
+    "stale_node_check": {
+      "shortest_steps": [
+        "check old",
+        "commit stale check old",
+        "check new",
+        "check peer",
+        "commit stale check new",
+        "commit stale check peer"
+      ],
+      "violation": "node limit"
+    },
+    "stale_query_check": {
+      "shortest_steps": [
+        "check old",
+        "commit stale check old",
+        "check new",
+        "check work",
+        "commit stale check new",
+        "commit stale check work"
+      ],
+      "violation": "query limit"
+    },
+    "wait_while_holding": {
+      "shortest_steps": [
+        "acquire 0",
+        "acquire 1"
+      ],
+      "violation": "memory wait cycle"
+    }
+  },
+  "protected_floor": {
+    "drained_states": 1,
+    "edges": 1465,
+    "states": 342,
+    "states_with_cleanup_path": 342
+  }
+}

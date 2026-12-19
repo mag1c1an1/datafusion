@@ -1,0 +1,10 @@
+{"a":96,"b":0,"case":"fair_late","limit":100,"reserved":96}
+{"case":"fair_sibling","limit":100,"reserved":100}
+{"case":"legacy_grow","limit":100,"managed":64,"reserved":101}
+{"a":1,"b":0,"case":"greedy_wrap","limit":100,"reserved":1}
+{"case":"two_slices","one_column_logical":8,"sequence":8192,"sum_batch":16384}
+{"case":"custom_owner","live_charge":8192,"second_admission_refused":true,"visible_capacity":8}
+{"after":64,"case":"floor_rollback","during":128,"floor":64,"reclaimed":63,"used":0}
+{"after_retirement":0,"capacity":0,"case":"backend_unwind","reserved":0}
+{"after_growth":129,"after_slice_reclaim":0,"before":0,"capacity":128,"case":"arrow_claim","claimed":128,"grown_capacity":256,"limit":64,"other":256}
+{"capacity":0,"case":"arrow_shrink_empty","reserved":64}

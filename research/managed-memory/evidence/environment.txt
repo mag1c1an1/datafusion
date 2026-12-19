@@ -1,0 +1,26 @@
+Recorded on 2026-12-19 UTC
+6927c22aaa6b6753fc6789415f30e2b29ea1227e
+55de8615567c58403010273b057de962ab3c214e
+Linux 7.3.1 x86_64
+CPU(s):                                  20
+Model name:                              Intel(R) Core(TM) Ultra 7 265KF
+Thread(s) per core:                      1
+Core(s) per socket:                      20
+Socket(s):                               1
+MemTotal:       32568928 kB
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+binary: rustc
+commit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a
+commit-date: 2026-11-09
+host: x86_64-unknown-linux-gnu
+release: 1.100.0
+LLVM version: 23.1.5
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+Python 3.13.17
+clang version 21.1.8
+mold 2.41.0 (compatible with GNU ld)
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+Criterion 0.8.2, opt-level=3, codegen-units=16, lto=false, debug=0
+Criterion SQL and allocation CPU 3, contention CPUs 0-7
+Probe main runtime current_thread, process CPU affinity unrestricted
+Allocator feature resident selects tikv-jemallocator 0.6.1

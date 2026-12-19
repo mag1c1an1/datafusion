@@ -1,0 +1,17 @@
+allocator,case,repeats,limit,query_max_a,query_max_b,a_first_rows,a_first_slab,b_initial_rows,b_initial_batches,b_initial_pool_refusals,b_reduced_rows,b_reduced_batches,b_retry_rows,b_retry_batches,a_resume_rows,a_resume_batches,pool_peak,grant_peak,backend_peak,backend_calls,pool_refusals,infallible_bytes,uncovered,after_all_charged,after_all_reserved,after_all_pool
+system,wide/exact,5,64856,64800,56,63,64800,256,86,0,,,,,,,64856,64856,64856,87,0,0,0,0,0,0
+system,wide/pool_short,5,64855,64800,56,63,64800,0,0,2,256,128,256,86,,,64840,64840,64840,215,2,0,0,0,0,0
+system,wide/query_short,5,64856,64800,55,63,64800,0,0,0,256,128,0,0,,,64840,64840,64840,129,0,0,0,0,0,0
+system,wide/idle,5,64855,64800,56,63,64800,256,86,1,,,,,65473,1055,64800,64800,64800,1142,1,0,0,0,0,0
+system,nlj_spill/exact,5,64856,56,64800,3,56,65536,1056,0,,,,,,,64856,64856,64856,1057,0,0,0,0,0,0
+system,nlj_spill/pool_short,5,64855,56,64800,3,56,0,0,2,65536,1072,65536,1056,,,64800,64800,64800,2129,2,0,0,0,0,0
+system,nlj_spill/query_short,5,64856,56,64799,3,56,0,0,0,65536,1072,0,0,,,63828,63828,63828,1073,0,0,0,0,0,0
+system,nlj_spill/idle,5,64855,56,64800,3,56,65536,1056,1,,,,,253,85,64800,64800,64800,1142,1,0,0,0,0,0
+jemalloc,wide/exact,5,64856,64800,56,63,64800,256,86,0,,,,,,,64856,64856,64856,87,0,0,0,0,0,0
+jemalloc,wide/pool_short,5,64855,64800,56,63,64800,0,0,2,256,128,256,86,,,64840,64840,64840,215,2,0,0,0,0,0
+jemalloc,wide/query_short,5,64856,64800,55,63,64800,0,0,0,256,128,0,0,,,64840,64840,64840,129,0,0,0,0,0,0
+jemalloc,wide/idle,5,64855,64800,56,63,64800,256,86,1,,,,,65473,1055,64800,64800,64800,1142,1,0,0,0,0,0
+jemalloc,nlj_spill/exact,5,64856,56,64800,3,56,65536,1056,0,,,,,,,64856,64856,64856,1057,0,0,0,0,0,0
+jemalloc,nlj_spill/pool_short,5,64855,56,64800,3,56,0,0,2,65536,1072,65536,1056,,,64800,64800,64800,2129,2,0,0,0,0,0
+jemalloc,nlj_spill/query_short,5,64856,56,64799,3,56,0,0,0,65536,1072,0,0,,,63828,63828,63828,1073,0,0,0,0,0,0
+jemalloc,nlj_spill/idle,5,64855,56,64800,3,56,65536,1056,1,,,,,253,85,64800,64800,64800,1142,1,0,0,0,0,0

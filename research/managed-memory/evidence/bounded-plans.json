@@ -1,0 +1,77 @@
+{
+  "nlj_spill/managed/hold/4815/4815/56": {
+    "error": "Resources exhausted: query limit exceeded: query 0 requested 56 bytes with 4760 of 4815 bytes granted",
+    "plan": "ProjectionExec: expr=[v@0 as v, v@1 as rhs]\n  NestedLoopJoinExec: join_type=Left, filter=v@0 + v@1 = 42\n    DataSourceExec: partitions=1, partition_sizes=[4]\n    DataSourceExec: partitions=1, partition_sizes=[4]\n",
+    "sql": "SELECT a.v, b.v AS rhs FROM t a LEFT JOIN t b ON a.v + b.v = 42"
+  },
+  "nlj_spill/managed/hold/4816/4816/56": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[v@0 as v, v@1 as rhs]\n  NestedLoopJoinExec: join_type=Left, filter=v@0 + v@1 = 42\n    DataSourceExec: partitions=1, partition_sizes=[4]\n    DataSourceExec: partitions=1, partition_sizes=[4]\n",
+    "sql": "SELECT a.v, b.v AS rhs FROM t a LEFT JOIN t b ON a.v + b.v = 42"
+  },
+  "nlj_spill/managed/pin/111/111/56": {
+    "error": "Resources exhausted: query limit exceeded: query 0 requested 56 bytes with 56 of 111 bytes granted",
+    "plan": "ProjectionExec: expr=[v@0 as v, v@1 as rhs]\n  NestedLoopJoinExec: join_type=Left, filter=v@0 + v@1 = 42\n    DataSourceExec: partitions=1, partition_sizes=[4]\n    DataSourceExec: partitions=1, partition_sizes=[4]\n",
+    "sql": "SELECT a.v, b.v AS rhs FROM t a LEFT JOIN t b ON a.v + b.v = 42"
+  },
+  "nlj_spill/managed/pin/112/112/56": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[v@0 as v, v@1 as rhs]\n  NestedLoopJoinExec: join_type=Left, filter=v@0 + v@1 = 42\n    DataSourceExec: partitions=1, partition_sizes=[4]\n    DataSourceExec: partitions=1, partition_sizes=[4]\n",
+    "sql": "SELECT a.v, b.v AS rhs FROM t a LEFT JOIN t b ON a.v + b.v = 42"
+  },
+  "nlj_spill/managed/stream/1/1/64": {
+    "error": "Resources exhausted: query limit exceeded: query 0 requested 56 bytes with 0 of 1 bytes granted",
+    "plan": "ProjectionExec: expr=[v@0 as v, v@1 as rhs]\n  NestedLoopJoinExec: join_type=Left, filter=v@0 + v@1 = 42\n    DataSourceExec: partitions=1, partition_sizes=[4]\n    DataSourceExec: partitions=1, partition_sizes=[4]\n",
+    "sql": "SELECT a.v, b.v AS rhs FROM t a LEFT JOIN t b ON a.v + b.v = 42"
+  },
+  "nlj_spill/managed/stream/24/24/24": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[v@0 as v, v@1 as rhs]\n  NestedLoopJoinExec: join_type=Left, filter=v@0 + v@1 = 42\n    DataSourceExec: partitions=1, partition_sizes=[4]\n    DataSourceExec: partitions=1, partition_sizes=[4]\n",
+    "sql": "SELECT a.v, b.v AS rhs FROM t a LEFT JOIN t b ON a.v + b.v = 42"
+  },
+  "nlj_spill/managed/stream/64/64/64": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[v@0 as v, v@1 as rhs]\n  NestedLoopJoinExec: join_type=Left, filter=v@0 + v@1 = 42\n    DataSourceExec: partitions=1, partition_sizes=[4]\n    DataSourceExec: partitions=1, partition_sizes=[4]\n",
+    "sql": "SELECT a.v, b.v AS rhs FROM t a LEFT JOIN t b ON a.v + b.v = 42"
+  },
+  "nlj_spill/native/stream/64/1/64": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[v@0 as v, v@1 as rhs]\n  NestedLoopJoinExec: join_type=Left, filter=v@0 + v@1 = 42\n    DataSourceExec: partitions=1, partition_sizes=[4]\n    DataSourceExec: partitions=1, partition_sizes=[4]\n",
+    "sql": "SELECT a.v, b.v AS rhs FROM t a LEFT JOIN t b ON a.v + b.v = 42"
+  },
+  "wide/managed/hold/1/1/4212740": {
+    "error": "Resources exhausted: query limit exceeded: query 0 requested 4212740 bytes with 0 of 1 bytes granted",
+    "plan": "ProjectionExec: expr=[repeat(x, v@0 % 2 + 1024) as w]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "sql": "SELECT repeat('x', v % 2 + 1024) AS w FROM t"
+  },
+  "wide/managed/hold/67403839/67403839/4212740": {
+    "error": "Resources exhausted: query limit exceeded: query 0 requested 4212740 bytes with 63191100 of 67403839 bytes granted",
+    "plan": "ProjectionExec: expr=[repeat(x, v@0 % 2 + 1024) as w]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "sql": "SELECT repeat('x', v % 2 + 1024) AS w FROM t"
+  },
+  "wide/managed/hold/67403840/67403840/4212740": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[repeat(x, v@0 % 2 + 1024) as w]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "sql": "SELECT repeat('x', v % 2 + 1024) AS w FROM t"
+  },
+  "wide/managed/pin/65536/65536/65536": {
+    "error": "Resources exhausted: query limit exceeded: query 0 requested 64800 bytes with 64800 of 65536 bytes granted",
+    "plan": "ProjectionExec: expr=[repeat(x, v@0 % 2 + 1024) as w]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "sql": "SELECT repeat('x', v % 2 + 1024) AS w FROM t"
+  },
+  "wide/managed/pin/67403840/67403840/4212740": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[repeat(x, v@0 % 2 + 1024) as w]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "sql": "SELECT repeat('x', v % 2 + 1024) AS w FROM t"
+  },
+  "wide/managed/stream/4212740/4212740/4212740": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[repeat(x, v@0 % 2 + 1024) as w]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "sql": "SELECT repeat('x', v % 2 + 1024) AS w FROM t"
+  },
+  "wide/native/hold/1/1/4212740": {
+    "error": null,
+    "plan": "ProjectionExec: expr=[repeat(x, v@0 % 2 + 1024) as w]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "sql": "SELECT repeat('x', v % 2 + 1024) AS w FROM t"
+  }
+}

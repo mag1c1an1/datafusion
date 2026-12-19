@@ -1,0 +1,16 @@
+file preflight suite=replay workload=nlj/256 layout=page:40 io:24 bitmap:0 rows=256 batches=128 charge=64 files=1 writes=86 written=2048 reads=22016 read=524288
+file preflight suite=replay workload=nlj/256 layout=page:40 io:8 bitmap:16 rows=256 batches=128 charge=64 files=1 writes=256 written=2048 reads=512 read=4096
+file preflight suite=replay workload=nlj/256 layout=page:40 io:16 bitmap:8 rows=256 batches=128 charge=64 files=1 writes=128 written=2048 reads=512 read=8192
+file preflight suite=replay workload=nlj/256 layout=page:24 io:40 bitmap:0 rows=256 batches=256 charge=64 files=1 writes=52 written=2048 reads=13312 read=524288
+file preflight suite=replay workload=nlj/256 layout=page:24 io:24 bitmap:16 rows=256 batches=256 charge=64 files=1 writes=86 written=2048 reads=172 read=4096
+file preflight suite=replay workload=nlj/256 layout=page:24 io:8 bitmap:32 rows=256 batches=256 charge=64 files=1 writes=256 written=2048 reads=256 read=2048
+file preflight suite=replay workload=nlj-grouped/256 layout=page:40 io:24 bitmap:0 rows=16512 batches=8256 charge=64 files=1 writes=86 written=2048 reads=22016 read=524288
+file preflight suite=replay workload=nlj-grouped/256 layout=page:40 io:8 bitmap:16 rows=16512 batches=8256 charge=64 files=1 writes=256 written=2048 reads=512 read=4096
+file preflight suite=replay workload=nlj-shuffled/256 layout=page:40 io:24 bitmap:0 rows=16512 batches=8256 charge=64 files=1 writes=86 written=2048 reads=22016 read=524288
+file preflight suite=replay workload=nlj-shuffled/256 layout=page:40 io:8 bitmap:16 rows=16512 batches=8256 charge=64 files=1 writes=256 written=2048 reads=512 read=4096
+file preflight suite=pages workload=nlj/256 layout=page:40 io:8 bitmap:16 rows=256 batches=128 charge=64 files=1 writes=256 written=2048 reads=512 read=4096
+file preflight suite=pages workload=nlj/256 layout=page:1032 io:8 bitmap:16 rows=256 batches=4 charge=1056 files=1 writes=256 written=2048 reads=512 read=4096
+file preflight suite=pages workload=nlj-grouped/256 layout=page:40 io:8 bitmap:16 rows=16512 batches=8256 charge=64 files=1 writes=256 written=2048 reads=512 read=4096
+file preflight suite=pages workload=nlj-grouped/256 layout=page:1032 io:8 bitmap:16 rows=16512 batches=258 charge=1056 files=1 writes=256 written=2048 reads=512 read=4096
+file preflight suite=pages workload=nlj-shuffled/256 layout=page:40 io:8 bitmap:16 rows=16512 batches=8256 charge=64 files=1 writes=256 written=2048 reads=512 read=4096
+file preflight suite=pages workload=nlj-shuffled/256 layout=page:1032 io:8 bitmap:16 rows=16512 batches=258 charge=1056 files=1 writes=256 written=2048 reads=512 read=4096

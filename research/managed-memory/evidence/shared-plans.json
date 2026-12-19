@@ -1,0 +1,10 @@
+{
+  "nlj_spill": {
+    "plan": "ProjectionExec: expr=[v@0 as v, v@1 as rhs]\n  NestedLoopJoinExec: join_type=Left, filter=v@0 + v@1 = 42\n    DataSourceExec: partitions=1, partition_sizes=[4]\n    DataSourceExec: partitions=1, partition_sizes=[4]\n",
+    "sql": "SELECT a.v, b.v AS rhs FROM t a LEFT JOIN t b ON a.v + b.v = 42"
+  },
+  "wide": {
+    "plan": "ProjectionExec: expr=[repeat(x, v@0 % 2 + 1024) as w]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "sql": "SELECT repeat('x', v % 2 + 1024) AS w FROM t"
+  }
+}

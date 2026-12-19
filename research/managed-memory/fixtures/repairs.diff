@@ -1,0 +1,65 @@
+--- a/datafusion/execution/src/memory_pool/pool.rs
++++ b/datafusion/execution/src/memory_pool/pool.rs
+@@ -96 +96 @@
+-                let new_used = used + additional;
++                let new_used = used.checked_add(additional)?;
+@@ -232 +232 @@
+-                let available = spill_available
++                let share = spill_available
+@@ -235,2 +235,5 @@
+-
+-                if reservation.size() + additional > available {
++                let available = share
++                    .saturating_sub(reservation.size())
++                    .min(spill_available.saturating_sub(state.spillable));
++
++                if additional > available {
+@@ -249 +252,2 @@
+-                    .saturating_sub(state.unspillable + state.spillable);
++                    .saturating_sub(state.unspillable)
++                    .saturating_sub(state.spillable);
+--- a/datafusion/execution/src/memory_pool/managed/ledger.rs
++++ b/datafusion/execution/src/memory_pool/managed/ledger.rs
+@@ -438 +438 @@
+-            grown.min(state.capacity - state.used)
++            grown.min(state.capacity - state.used.max(state.floor))
+--- a/datafusion/common/src/managed_memory/allocator.rs
++++ b/datafusion/common/src/managed_memory/allocator.rs
+@@ -184,0 +185,15 @@
++struct Pending<'a> {
++    ledger: &'a dyn AllocationLedger,
++    charge: usize,
++    grown: usize,
++    armed: bool,
++}
++
++impl Drop for Pending<'_> {
++    fn drop(&mut self) {
++        if self.armed {
++            self.ledger.rollback(self.charge, self.grown);
++        }
++    }
++}
++
+@@ -202,0 +218,6 @@
++        let mut pending = Pending {
++            ledger: self.ledger.as_ref(),
++            charge,
++            grown,
++            armed: true,
++        };
+@@ -204,4 +225,7 @@
+-            Ok(block) => Ok(NonNull::slice_from_raw_parts(
+-                block.cast::<u8>(),
+-                layout.size(),
+-            )),
++            Ok(block) => {
++                pending.armed = false;
++                Ok(NonNull::slice_from_raw_parts(
++                    block.cast::<u8>(),
++                    layout.size(),
++                ))
++            }
+@@ -211 +235 @@
+-                self.ledger.rollback(charge, grown);
++                drop(pending);

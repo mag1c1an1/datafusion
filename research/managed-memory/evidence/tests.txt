@@ -1,0 +1,162 @@
+Isolated lab, debug and release with all features
+      2 test budget::tests::authorization_precedes_backend_and_rollback_survives_unwind ... ok
+      2 test budget::tests::cancel_fixed_workers_during_allocation ... ok
+      2 test budget::tests::drop_blocked_send_and_queued_arrow_data ... ok
+      2 test budget::tests::eight_concurrent_queries_hold_only_four_slots ... ok
+      2 test budget::tests::fixed_grants_are_atomic_and_idle_bytes_return_on_retirement ... ok
+      2 test budget::tests::in_flight_cancellation_holds_until_backend_returns ... ok
+      2 test budget::tests::last_foreign_alias_owns_the_charge ... ok
+      2 test budget::tests::loom_admit_publish_retire_release ... ok
+      2 test budget::tests::overflow_zero_padding_replacement_and_shrink ... ok
+      2 test budget::tests::owner_blocks_detachment_but_does_not_control_deep_copies ... ok
+      2 test budget::tests::random_ownership_traces ... ok
+      2 test c_data_release_keeps_the_original_charge ... ok
+      2 test gate::tests::concurrent_reuse_binds_fresh_accounts_and_preserves_pins ... ok
+      2 test gate::tests::delegation_is_not_an_admission_certificate ... ok
+      2 test gate::tests::disk::disk_join_cancellation_keeps_pinned_and_unpublished_slabs_charged ... ok
+      2 test gate::tests::disk::disk_join_drop_cancels_future_read_chunks ... ok
+      2 test gate::tests::disk::disk_join_is_lazy_when_unpolled_and_empty_input_has_no_work ... ok
+      2 test gate::tests::disk::disk_join_minimum_layout_accepts_32_and_refuses_63_before_file_work ... ok
+      2 test gate::tests::disk::disk_join_one_byte_pin_survives_stream_drop ... ok
+      2 test gate::tests::disk::disk_join_rejects_bad_scratch_page_and_disk_before_file_work ... ok
+      2 test gate::tests::disk::disk_join_replays_seeded_matches_through_stream ... ok
+      2 test gate::tests::disk::disk_join_retained_short_budget_is_terminal_and_keeps_prior_charges ... ok
+      2 test gate::tests::disk::disk_join_retains_all_pages_including_last_match_and_releases ... ok
+      2 test gate::tests::disk::disk_join_short_read_is_terminal_and_keeps_first_slab ... ok
+      2 test gate::tests::disk::disk_join_validity_word_boundary_and_partial_last_page ... ok
+      2 test gate::tests::disk::disk_join_wraps_addition_like_native_sql ... ok
+      2 test gate::tests::disk::protected_floor_resists_idle_reclaim ... ok
+      2 test gate::tests::disk::tiled_disk_join_admission_includes_bitmap_and_partial_tile_floor ... ok
+      2 test gate::tests::disk::tiled_disk_join_full_layouts_amortize_scans_across_batches ... ok
+      2 test gate::tests::disk::tiled_disk_join_pin_survives_stream_drop ... ok
+      2 test gate::tests::disk::tiled_disk_join_rejects_layout_overflow_before_file_work ... ok
+      2 test gate::tests::disk::tiled_disk_join_retains_all_match_pages_and_fails_terminal_when_short ... ok
+      2 test gate::tests::disk::tiled_disk_join_seeded_reuses_one_scan_per_tile ... ok
+      2 test gate::tests::disk::tiled_disk_join_wraps_addition_like_native_sql ... ok
+      2 test gate::tests::disk::tiled_disk_join_zero_budget_keeps_row_replay ... ok
+      2 test gate::tests::left_join_minimum_page_refuses_below_and_slabs_fit_page ... ok
+      2 test gate::tests::lower_optimized_sql_and_compare_every_row ... ok
+      2 test gate::tests::no_fallback_on_unsupported_shapes_and_types ... ok
+      2 test gate::tests::replay_left_join_keeps_multiplicity_across_output_pages ... ok
+      2 test gate::tests::wide_output_admits_offsets_and_values_before_publishing ... ok
+      2 test gate::tests::wide_retained_batches_refuse_one_byte_short_and_pins_keep_charge ... ok
+      2 test pipeline::exchange::tests::partial_spill_write_error_cancels_the_other_paths ... ok
+      2 test pipeline::exchange::tests::two_stalled_writes_can_require_all_five_pages ... ok
+      2 test pipeline::tests::abort_while_reading_does_not_reclaim_worker_storage ... ok
+      2 test pipeline::tests::authorize_before_read_and_refuse_without_advancing ... ok
+      2 test pipeline::tests::differential_against_real_datafusion ... ok
+      2 test pipeline::tests::exchange_rejects_before_io_and_cleans_up_partial_error ... ok
+      2 test pipeline::tests::generated_streams ... ok
+      2 test pipeline::tests::short_input_is_terminal_and_cleans_up ... ok
+      2 test pipeline::tests::skew_and_backpressure_with_one_blocking_thread ... ok
+      2 test pipeline::tests::worker_unwind_becomes_stream_error_and_drops_workspace ... ok
+      2 test repeat::tests::measured_slab_and_nulls ... ok
+      2 test repeat::tests::rejects_large_rows_and_offset_overflow_before_backend ... ok
+      2 test repeat::tests::sql_equivalence_and_retained_output_refusal ... ok
+
+Checkout, ci profile, filters in scripts/checkout.sh
+test aggregates::hash_stream::managed_tests::final_managed_batch_larger_than_the_budget_is_split_and_spilled ... ok
+test aggregates::hash_stream::managed_tests::final_managed_refusal_spills_and_retries_the_batch ... ok
+test aggregates::hash_stream::managed_tests::final_managed_refusal_without_spilling_is_a_resources_error ... ok
+test aggregates::hash_stream::managed_tests::final_managed_sum_matches_and_releases_after_output_drops ... ok
+test aggregates::hash_stream::managed_tests::final_partitions_share_the_query_budget ... ok
+test aggregates::hash_stream::tests::emitted_states_release_accumulator_scratch ... ok
+test aggregates::hash_stream::tests::final_hash_spill_releases_memory_on_input_error ... ok
+test aggregates::hash_stream::tests::final_hash_spill_replay_releases_memory_on_drop ... ok
+test aggregates::hash_stream::tests::final_hash_spill_replay_with_other_partitions_holding_state ... ok
+test aggregates::hash_stream::tests::test_partial_hash_stream_accounts_held_batch_on_memory_pressure_while_slicing ... ok
+test aggregates::hash_stream::tests::test_partial_hash_stream_double_emission_race_condition_bug ... ok
+test aggregates::hash_stream::tests::test_partial_hash_stream_emits_whole_batch_when_held_batch_does_not_fit ... ok
+test aggregates::hash_stream::tests::test_partial_hash_stream_releases_held_batch_after_last_slice ... ok
+test aggregates::hash_stream::tests::test_partial_hash_stream_skip_aggregation_probe_not_locked_until_skip ... ok
+test aggregates::single_stream::tests::managed_batch_larger_than_the_budget_is_split_and_spilled ... ok
+test aggregates::single_stream::tests::managed_grouping_set_refusal_does_not_repeat_updates ... ok
+test aggregates::single_stream::tests::managed_low_cardinality_batches_fit_without_spilling::can_spill_1_false ... ok
+test aggregates::single_stream::tests::managed_low_cardinality_batches_fit_without_spilling::can_spill_2_true ... ok
+test aggregates::single_stream::tests::managed_refusal_spills_and_retries_the_batch ... ok
+test aggregates::single_stream::tests::managed_refusal_without_spilling_is_a_resources_error ... ok
+test aggregates::single_stream::tests::managed_sum_matches_and_releases_after_output_drops ... ok
+test aggregates::single_stream::tests::output_reservation_excludes_managed_values ... ok
+test managed_memory::vec::tests::backend_failure_is_attributed_to_its_own_vector ... ok
+test managed_memory::vec::tests::concurrent_failures_report_their_own_reason ... ok
+test memory_limit::managed_memory::cancelled_root_stream_retires_query_with_retained_context ... ok
+test memory_limit::managed_memory::cloned_dataframe_executions_have_independent_query_limits ... ok
+test memory_limit::managed_memory::completed_root_stream_retires_query_with_retained_context ... ok
+test memory_limit::managed_memory::errored_root_stream_retires_query_with_retained_context ... ok
+test memory_limit::managed_memory::legacy_reservation_competes_for_the_node_budget ... ok
+test memory_limit::managed_memory::nested_sum_then_max_pipeline ... ok
+test memory_limit::managed_memory::partitioned_final_aggregate_uses_the_query_budget ... ok
+test memory_limit::managed_memory::retained_output_slice_keeps_full_capacity ... ok
+test memory_limit::managed_memory::scalar_subquery_completion_keeps_the_root_query_alive ... ok
+test memory_limit::managed_memory::small_query_budget_spills_grouped_aggregate ... ok
+test memory_limit::managed_memory::union_root_partitions_end_and_drop_independently ... ok
+test memory_limit::managed_memory::union_root_partitions_share_one_query_budget ... ok
+test memory_limit::nlj_spill_unmatched::full_join_keeps_unmatched_rows_when_spilling ... ok
+test memory_limit::nlj_spill_unmatched::left_anti_join_keeps_unmatched_rows_when_spilling ... ok
+test memory_limit::nlj_spill_unmatched::left_join_keeps_unmatched_rows_when_spilling ... ok
+test memory_pool::drift::tests::a_threshold_above_isize_max_never_logs ... ok
+test memory_pool::drift::tests::drift_can_be_negative ... ok
+test memory_pool::drift::tests::logs_each_rise_by_the_threshold_and_rearms_after_a_fall ... ok
+test memory_pool::drift::tests::records_peak_drift_and_where_it_happened ... ok
+test memory_pool::drift::tests::sample_observes_without_a_reservation_change ... ok
+test memory_pool::drift::tests::sums_reservations_across_pools_sharing_a_tracker ... ok
+test memory_pool::managed::pool::tests::legacy_pressure_reclaims_idle_managed_lease_capacity ... ok
+test memory_pool::managed::pool::tests::legacy_reservation_refuses_managed_and_is_reusable_after_release ... ok
+test memory_pool::managed::pool::tests::managed_reservation_refuses_legacy ... ok
+test memory_pool::managed::pool::tests::task_context_uses_query_budget_regardless_of_builder_order ... ok
+test memory_pool::managed::stream::tests::empty_partition_list_retires_immediately ... ok
+test memory_pool::managed::stream::tests::last_partition_retires_only_after_all_streams_finish ... ok
+test memory_pool::managed::stream::tests::stream_error_retires_query_and_releases_inner_stream ... ok
+test memory_pool::managed::tests::arrow_buffer_shares_one_charge_until_the_last_reference_drops ... ok
+test memory_pool::managed::tests::audit_detects_unpermitted_and_early_released_allocations ... ok
+test memory_pool::managed::tests::backend_failure_rolls_back_charge_and_growth ... ok
+test memory_pool::managed::tests::cancelled_query_returns_capacity_only_after_cross_thread_drop ... ok
+test memory_pool::managed::tests::concurrent_queries_never_exceed_the_root_cap ... ok
+test memory_pool::managed::tests::failure_at_every_allocation_point_preserves_data ... ok
+test memory_pool::managed::tests::global_backend_round_trip ... ok
+test memory_pool::managed::tests::lease_floor_beyond_the_query_grant_is_refused_up_front ... ok
+test memory_pool::managed::tests::lease_floor_lets_an_empty_lease_allocate_while_a_sibling_holds_the_rest ... ok
+test memory_pool::managed::tests::lease_floor_survives_reclaim_and_returns_on_retire ... ok
+test memory_pool::managed::tests::lease_quantum_serves_small_allocations_locally ... ok
+test memory_pool::managed::tests::length_changes_keep_the_capacity_charge ... ok
+test memory_pool::managed::tests::moving_growth_is_rejected_before_allocating ... ok
+test memory_pool::managed::tests::overallocated_blocks_expose_requested_size_and_keep_full_charge ... ok
+test memory_pool::managed::tests::pressure_reclaims_only_idle_capacity_for_query_and_node_limits ... ok
+test memory_pool::managed::tests::query_hard_maximum_applies_below_root_cap ... ok
+test memory_pool::managed::tests::query_limit_refusal_keeps_other_queries_idle_capacity ... ok
+test memory_pool::managed::tests::query_retirement_preserves_in_flight_allocations_and_rollbacks ... ok
+test memory_pool::managed::tests::refused_amortized_growth_falls_back_to_exact ... ok
+test memory_pool::managed::tests::retiring_query_releases_idle_and_later_frees_with_live_lease ... ok
+test memory_pool::managed::tests::take_first_copies_only_the_smaller_side ... ok
+test memory_pool::managed::tests::two_queries_compete_under_one_root_cap ... ok
+test memory_pool::managed::tests::unrepresentable_sizes_are_rejected_without_allocating ... ok
+test memory_pool::merge_memory_pool::tests::child_keeps_workspace_alive_after_sorter_drops ... ok
+test memory_pool::merge_memory_pool::tests::delegates_infallible_growth_to_parent ... ok
+test memory_pool::merge_memory_pool::tests::does_not_reserve_workspace_implicitly ... ok
+test memory_pool::merge_memory_pool::tests::failed_sorted_resize_returns_workspace_loan ... ok
+test memory_pool::merge_memory_pool::tests::releases_excess_capacity_but_retains_workspace ... ok
+test memory_pool::merge_memory_pool::tests::reuses_workspace_across_child_reservations ... ok
+test memory_pool::merge_memory_pool::tests::workspace_loan_preserves_ordinary_consumer_fair_share ... ok
+test memory_pool::merge_memory_pool::tests::workspace_loans_share_credit_with_cursors ... ok
+test memory_pool::peak_recording::tests::delegates_limit_and_name_to_the_wrapped_pool ... ok
+test memory_pool::peak_recording::tests::failed_growth_does_not_move_the_peak ... ok
+test memory_pool::peak_recording::tests::is_recoverable_from_the_pool_it_is_installed_as ... ok
+test memory_pool::peak_recording::tests::marks_are_per_instance ... ok
+test memory_pool::peak_recording::tests::records_high_water_mark_across_reservations ... ok
+test memory_pool::peak_recording::tests::reset_clears_the_window_but_not_the_run_maximum ... ok
+test memory_pool::peak_recording::tests::reset_keeps_what_is_still_reserved ... ok
+test memory_pool::pool::tests::test_fair ... ok
+test memory_pool::pool::tests::test_memory_pool_display_fmt ... ok
+test memory_pool::pool::tests::test_track_consumers_pool_concurrent_peak ... ok
+test memory_pool::pool::tests::test_track_consumers_pool_metrics ... ok
+test memory_pool::pool::tests::test_tracked_consumers_pool ... ok
+test memory_pool::pool::tests::test_tracked_consumers_pool_deregister ... ok
+test memory_pool::pool::tests::test_tracked_consumers_pool_register ... ok
+test memory_pool::pool::tests::test_tracked_consumers_pool_use_beyond_errors ... ok
+test memory_pool::tests::test_downcast ... ok
+test memory_pool::tests::test_id_uniqueness ... ok
+test memory_pool::tests::test_memory_pool_underflow ... ok
+test memory_pool::tests::test_new_empty ... ok
+test memory_pool::tests::test_split ... ok
+test memory_pool::tests::test_take ... ok
+test memory_pool::tests::test_try_shrink ... ok

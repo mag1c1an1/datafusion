@@ -1,0 +1,80 @@
+repository	kind	number	state	updated_at	merged_at	merge_commit_if_merged	title	url
+apache/datafusion	issue	16841	open	2026-06-04T10:59:00Z			[DISCUSSION] Memory accounting model discussion	https://github.com/apache/datafusion/issues/16841
+apache/datafusion	issue	20714	open	2026-06-04T10:58:48Z			Fix memory accounting in Datafusion	https://github.com/apache/datafusion/issues/20714
+apache/datafusion	issue	22758	open	2026-12-17T20:20:51Z			[EPIC] A collection of Memory Accounting Limitations and Improvements	https://github.com/apache/datafusion/issues/22758
+apache/datafusion	issue	23076	open	2026-07-15T04:45:00Z			Avoid 2x memory amplification from `concat_batches` in joins	https://github.com/apache/datafusion/issues/23076
+apache/datafusion	issue	25650	open	2026-11-25T15:53:46Z			Find a solution to prevent processes being OOM killed due to inaccurate memory accounting	https://github.com/apache/datafusion/issues/25650
+apache/datafusion	issue	25804	open	2026-11-25T16:57:04Z			ExternalSorter memory accounting: remaining gaps on main	https://github.com/apache/datafusion/issues/25804
+apache/datafusion	issue	26711	open	2026-12-17T22:47:48Z			[EPIC] Simplify memory-limited (spilling) execution	https://github.com/apache/datafusion/issues/26711
+apache/datafusion	issue	24704	open	2026-12-17T20:21:06Z			[EPIC] Use blocked / chunked memory management in hash aggregation	https://github.com/apache/datafusion/issues/24704
+apache/datafusion	issue	24768	open	2026-12-19T12:57:33Z			[EPIC] Spilling Hash Join — run any join in a bounded memory budget	https://github.com/apache/datafusion/issues/24768
+apache/datafusion	issue	24819	open	2026-11-11T04:15:02Z			NestedLoopJoin buffers the build side into a single concat_batches allocation: 2x transient peak, invisible to the memory pool	https://github.com/apache/datafusion/issues/24819
+apache/datafusion	issue	28347	open	2026-12-17T18:11:47Z			HashJoinExec over-reserves memory when build batches share a dictionary	https://github.com/apache/datafusion/issues/28347
+apache/datafusion	issue	28426	open	2026-12-18T10:09:19Z			NestedLoopJoinExec memory-limited fallback hangs a distributed task for non-left-emitting joins	https://github.com/apache/datafusion/issues/28426
+apache/datafusion	issue	26166	open	2026-10-09T18:07:46Z			RepartitionExec output coalescer buffers are not charged to any memory reservation	https://github.com/apache/datafusion/issues/26166
+apache/datafusion	issue	26707	open	2026-12-11T19:42:06Z			WindowAggExec and BoundedWindowAggExec reserve no memory, so a memory limit does not bound them	https://github.com/apache/datafusion/issues/26707
+apache/datafusion	issue	26705	open	2026-12-01T08:27:29Z			Partial aggregate state reaches the final aggregate without a memory reservation (median, array_agg)	https://github.com/apache/datafusion/issues/26705
+apache/datafusion	issue	28119	open	2026-12-07T17:37:19Z			Ungrouped AggregateStream lacks Partial early emit and holds/ratchets memory reservations	https://github.com/apache/datafusion/issues/28119
+apache/datafusion	issue	27083	closed	2026-12-15T12:28:03Z			Recursive CTEs over Utf8View columns overcount shared buffers and exhaust the memory pool	https://github.com/apache/datafusion/issues/27083
+apache/datafusion	issue	28230	closed	2026-12-15T01:23:33Z			HashJoinExec over-reserves memory when the build side has sliced list columns	https://github.com/apache/datafusion/issues/28230
+apache/datafusion	issue	22739	open	2026-06-11T12:24:57Z			GroupValuesRows::emit untracked decode buffer leaks past MemoryReservation	https://github.com/apache/datafusion/issues/22739
+apache/datafusion	issue	27254	open	2026-11-12T13:57:32Z			Exact reverse parquet scan counts shared buffers once per batch in its memory reservation	https://github.com/apache/datafusion/issues/27254
+apache/datafusion	issue	26937	open	2026-10-30T16:25:56Z			GenericDistinctBuffer::size() underreports retained HashSet memory	https://github.com/apache/datafusion/issues/26937
+apache/datafusion	issue	22036	open	2026-05-06T15:59:46Z			`FairSpillPool` penalises the active operator in a pipeline of blocking spillable operators	https://github.com/apache/datafusion/issues/22036
+apache/datafusion	issue	24883	closed	2026-09-04T16:16:48Z			RepartitionExec deadlocks under a memory limit when its spill pool holds two open files	https://github.com/apache/datafusion/issues/24883
+apache/datafusion	issue	26701	closed	2026-10-29T12:08:13Z			Final hash aggregate fails with ResourcesExhausted when its materialized output is larger than its table	https://github.com/apache/datafusion/issues/26701
+apache/datafusion	issue	28303	open	2026-12-14T17:54:56Z			A sort with a memory limit fails while merging its own sorted runs, also while spilling them	https://github.com/apache/datafusion/issues/28303
+apache/datafusion	issue	27516	closed	2026-12-16T12:26:28Z			`BoundedWindowAggExec` keeps every `Utf8View` data buffer: slow `lag` after a sort, unbounded memory on streams	https://github.com/apache/datafusion/issues/27516
+apache/datafusion	issue	26383	open	2026-10-16T00:21:46Z			CrossJoinExec buffers the entire left input without spilling (OOM under memory pressure)	https://github.com/apache/datafusion/issues/26383
+apache/datafusion	issue	26165	closed	2026-10-10T07:14:57Z			GroupedHashAggregateStream releases its memory reservation at emit while the output batch is still alive	https://github.com/apache/datafusion/issues/26165
+apache/datafusion	issue	26411	closed	2026-12-09T23:12:46Z			SortExec merge lookahead can retain batches without memory reservations	https://github.com/apache/datafusion/issues/26411
+apache/datafusion	issue	27026	closed	2026-11-30T02:27:00Z			ParquetSink keeps every written file's ParquetMetaData in memory until the sink finishes	https://github.com/apache/datafusion/issues/27026
+apache/arrow-rs	issue	3960	open	2024-09-28T09:02:22Z			Add a feature to allow creating Buffers from Vec with custom allocators (allocator_api)	https://github.com/apache/arrow-rs/issues/3960
+apache/arrow-rs	issue	8137	closed	2026-08-25T05:01:42Z			[EPIC] Memory Pool for Memory Tracking	https://github.com/apache/arrow-rs/issues/8137
+apache/arrow-rs	issue	8938	open	2026-05-22T15:30:25Z			Enable automatic memory accounting using the memory pool when creating arrays	https://github.com/apache/arrow-rs/issues/8938
+apache/arrow-rs	issue	10139	closed	2026-09-02T02:59:06Z			Claim API Race Condition when reclaiming existing memory	https://github.com/apache/arrow-rs/issues/10139
+apache/arrow-rs	issue	12543	closed	2026-12-10T21:55:35Z			`MutableBuffer::shrink_to_fit` to zero capacity leaves the memory pool reservation at the old capacity	https://github.com/apache/arrow-rs/issues/12543
+apache/arrow-rs	issue	12598	closed	2026-12-10T21:55:36Z			`MutableBuffer` pool reservation tracks `len()` after `resize`, `truncate`, and `clear`, but `capacity()` after `claim` and reallocation	https://github.com/apache/arrow-rs/issues/12598
+apache/arrow-rs	issue	11900	closed	2026-11-19T04:33:26Z			replace more mutablebuffer callsites with fallible methods	https://github.com/apache/arrow-rs/issues/11900
+apache/arrow-rs	issue	11954	closed	2026-11-13T22:30:43Z			parquet: `decode_metadata` reserves memory from unvalidated footer counts (row groups, `num_children`)	https://github.com/apache/arrow-rs/issues/11954
+apache/arrow-rs	issue	12778	open	2026-12-18T16:57:35Z			`arrow-select`: `should_merge_dictionary_values` ignores value byte size and offset overflow, causing severe memory amplification and spurious `OffsetOverflowError` in `interleave` / `concat`	https://github.com/apache/arrow-rs/issues/12778
+apache/arrow-rs	issue	12789	open	2026-12-19T09:32:32Z			`arrow-array`: `GenericByteViewArray::gc()` un-shares views pointing to identical `(buffer_index, offset, len)` slices, causing up to `O(len)` (4,096×+) memory explosion	https://github.com/apache/arrow-rs/issues/12789
+apache/datafusion	pr	25651	merged	2026-09-29T23:42:53Z	2026-09-29T23:42:36Z	1d9be2e10794994fc1495c35363658dc7db0adf7	feat: log drift between MemoryPool reservations and allocated bytes in SLT	https://github.com/apache/datafusion/pull/25651
+apache/datafusion	pr	19501	closed	2026-05-07T02:16:46Z			Use arrow pool to fix memory over accounting in aggregations	https://github.com/apache/datafusion/pull/19501
+apache/datafusion	pr	22035	closed	2026-07-14T02:15:26Z			Introduce `SubPool`: per-operator sub-pool for blocking spillable operators	https://github.com/apache/datafusion/pull/22035
+apache/datafusion	pr	24891	merged	2026-10-03T12:28:53Z	2026-09-04T16:16:46Z	09a2aff72d88c16499ae3266a943a4cd9841b618	fix: RepartitionExec deadlock when its spill pool holds two open files	https://github.com/apache/datafusion/pull/24891
+apache/datafusion	pr	12170	closed	2024-11-02T01:58:44Z			Add failing test for fair spill pool with split reservations	https://github.com/apache/datafusion/pull/12170
+apache/datafusion	pr	28120	open	2026-12-11T20:32:08Z			docs: clarify that MemoryReservation::grow does not enforce the pool limit	https://github.com/apache/datafusion/pull/28120
+apache/datafusion	pr	26734	merged	2026-10-29T12:12:24Z	2026-10-29T12:08:11Z	22eb8ff1023881f6e11f53b65b806d0585f51e39	fix: spill final hash aggregate output when the pool refuses it	https://github.com/apache/datafusion/pull/26734
+apache/datafusion	pr	25371	merged	2026-10-03T12:37:11Z	2026-09-19T00:14:41Z	a522cd5bcedabd6238a0462b881a7ef4cb5c6f66	perf: Reduce peak memory usage of NLJ by 2X using segmented batch layout	https://github.com/apache/datafusion/pull/25371
+apache/datafusion	pr	21448	merged	2026-12-04T16:21:36Z	2026-04-14T22:44:53Z	f9239a197f2c49b69a87efb5ef25fd67b13b7ca1	feat: Add memory-limited execution for NestedLoopJoinExec	https://github.com/apache/datafusion/pull/21448
+apache/datafusion	pr	28158	merged	2026-12-09T22:37:48Z	2026-12-09T22:32:43Z	8ed9a2e699464ab25252e2bb7e5e709fa6d968bf	feat: add datafusion.runtime.memory_pool to choose the fair or greedy pool	https://github.com/apache/datafusion/pull/28158
+apache/datafusion	pr	25644	merged	2026-10-03T12:41:08Z	2026-09-23T05:56:45Z	7570366fd929daf9ced744bb8397686b50565b18	bench: report per-query memory pool peaks from the Criterion SQL harness	https://github.com/apache/datafusion/pull/25644
+apache/datafusion	pr	26941	open	2026-11-08T15:37:22Z			fix: account for retained DISTINCT HashSet memory	https://github.com/apache/datafusion/pull/26941
+apache/datafusion	pr	26264	merged	2026-11-14T00:52:52Z	2026-11-14T00:52:35Z	adffd19e2c6c3ef2ce03cda30a20856a7d439d97	fix: leave memory for others when a spilled sort merges its runs	https://github.com/apache/datafusion/pull/26264
+apache/datafusion	pr	23985	merged	2026-10-03T12:06:04Z	2026-07-30T17:41:30Z	f398301748b4a6f5279fc4ff553103e1c778469a	Report peak MemoryPool reservation per query in benchmarks	https://github.com/apache/datafusion/pull/23985
+apache/datafusion	pr	28189	open	2026-12-17T23:50:02Z			fix(execution): enforce per-consumer and pool-total limits in FairSpillPool	https://github.com/apache/datafusion/pull/28189
+apache/datafusion	pr	28316	merged	2026-12-17T13:10:01Z	2026-12-17T12:55:18Z	8fd838f14227e469b02a422554437a4b840bf209	feat: move memory between consumers of a pool without freeing it	https://github.com/apache/datafusion/pull/28316
+apache/datafusion	pr	28231	merged	2026-12-15T01:26:35Z	2026-12-15T01:23:31Z	8d935fdeaffae295ffb453213b4171d8279d33f0	fix: avoid over-reserving memory for sliced list build columns in HashJoinExec	https://github.com/apache/datafusion/pull/28231
+apache/datafusion	pr	26167	closed	2026-11-02T21:12:47Z			fix: charge RepartitionExec coalescer buffers to the memory pool	https://github.com/apache/datafusion/pull/26167
+apache/datafusion	pr	26986	closed	2026-11-12T14:32:11Z			fix: reserve memory for the input buffered by window operators	https://github.com/apache/datafusion/pull/26986
+apache/datafusion	pr	27084	merged	2026-12-15T12:54:30Z	2026-12-15T12:28:01Z	2f8a6cf49b6690a35dff45b656878c7a1766a0ee	fix: count shared buffers once in RecursiveQueryExec's memory reservation	https://github.com/apache/datafusion/pull/27084
+apache/datafusion	pr	26728	open	2026-10-25T02:03:54Z			test: catch operators that hold input-sized memory without reserving it	https://github.com/apache/datafusion/pull/26728
+apache/datafusion	pr	24427	open	2026-12-13T19:55:36Z			 Add reservation-backed memory accounting to LimitedBatchCoalescer	https://github.com/apache/datafusion/pull/24427
+apache/datafusion	pr	28298	open	2026-12-19T02:21:59Z			fix: hand sorted runs' memory to the merge, and spill as the merge writes	https://github.com/apache/datafusion/pull/28298
+apache/datafusion	pr	27343	open	2026-11-27T01:28:43Z			fix: bound aggregate spill batches by the memory of the first spill	https://github.com/apache/datafusion/pull/27343
+apache/datafusion	pr	15591	closed	2026-11-16T01:34:06Z			Intermediate result blocked approach to aggregation memory management	https://github.com/apache/datafusion/pull/15591
+apache/datafusion	pr	28037	merged	2026-12-09T23:13:05Z	2026-12-09T23:12:44Z	1b458bb8325408a72d2ef6f757a35dd0b8954d3e	fix: keep sort run batches reserved until the merge takes them	https://github.com/apache/datafusion/pull/28037
+apache/arrow-rs	pr	12597	merged	2026-12-11T00:49:09Z	2026-12-10T21:55:32Z	413a6467531e8b1c2b980f181fd7fa1685ce90f8	fix(arrow-buffer): make MutableBuffer pool reservation consistently track capacity	https://github.com/apache/arrow-rs/pull/12597
+apache/arrow-rs	pr	11973	merged	2026-11-19T04:57:17Z	2026-11-19T04:33:24Z	44a4bdb287dfcc7297c5fb4c98d8c6d8c43f6e70	Use fallible MutableBuffer methods in fallible APIs	https://github.com/apache/arrow-rs/pull/11973
+apache/arrow-rs	pr	11986	closed	2026-11-06T15:32:20Z			Use fallible growth in MutableArrayData transforms	https://github.com/apache/arrow-rs/pull/11986
+apache/arrow-rs	pr	11912	merged	2026-11-06T02:33:23Z	2026-11-06T02:33:23Z	2be63535ed0a7f47439bee51c03b90949bfae00b	Use fallible MutableBuffer methods in fallible APIs	https://github.com/apache/arrow-rs/pull/11912
+apache/arrow-rs	pr	10317	merged	2026-08-05T01:49:08Z	2026-08-04T23:59:23Z	d282f807637acf262b04463b60cd3ea3b80fbf80	feat/chore: introduce fallible alternatives for MutableBuffer	https://github.com/apache/arrow-rs/pull/10317
+apache/arrow-rs	pr	10329	closed	2026-07-23T20:50:46Z			Add fallible mutable buffer methods	https://github.com/apache/arrow-rs/pull/10329
+apache/arrow-rs	pr	10641	merged	2026-08-14T08:13:55Z	2026-08-14T08:13:49Z	9161d1be2ac2043b4de1861953427d96307276d3	replace MutableBuffer callsites with fallible methods	https://github.com/apache/arrow-rs/pull/10641
+apache/arrow-rs	pr	7303	merged	2025-08-14T13:01:20Z	2025-07-10T17:00:49Z	55865d3dd3bb7dc9d744d771ac10a0643d95eebc	memory tracking with memory pool	https://github.com/apache/arrow-rs/pull/7303
+apache/arrow-rs	pr	11878	merged	2026-10-28T23:27:28Z	2026-10-28T23:27:27Z	70d8190350ffb2fd3a34c92d8844d505eaf0af75	Fix memory reservation leak in Buffer::into_vec	https://github.com/apache/arrow-rs/pull/11878
+apache/arrow-rs	pr	9433	merged	2026-03-18T19:14:43Z	2026-03-18T19:14:35Z	ea3c0509bcee34e1e85152db56d085c19ae05e9c	Add `claim` method to recordbatch for memory accounting	https://github.com/apache/arrow-rs/pull/9433
+apache/arrow-rs	pr	12742	merged	2026-12-19T03:25:05Z	2026-12-18T18:47:05Z	4e34cf6833e86b142450fd20e66b3264ceb51c18	Count only the values of sliced lists and maps in ArrayData::get_slice_memory_size	https://github.com/apache/arrow-rs/pull/12742
+apache/arrow-rs	pr	8040	closed	2026-07-04T02:22:03Z			Expose memory tracking API to Array and ArrayData	https://github.com/apache/arrow-rs/pull/8040
+apache/arrow-rs	pr	8918	merged	2026-03-11T17:59:51Z	2026-03-11T17:59:51Z	ba02ab9b339480241de32b90a372fd443bf3ab5b	feat(memory-tracking): expose API to NullBuffer, ArrayData, and Array	https://github.com/apache/arrow-rs/pull/8918

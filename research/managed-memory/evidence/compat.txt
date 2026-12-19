@@ -1,0 +1,12 @@
+rustc 1.95.0 (59807616e 2026-04-14)
+error[E0658]: use of unstable library feature `allocator_api`
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+allocator_api snippet compiled
+arrow-buffer 60.1.0, Rust 1.95
+safe owner passed, resized capacity 256 claim 129
+empty capacity 0 claim 64
+after Buffer::into_vec 64, after dropping Vec 64
+arrow-buffer 60.2.0, Rust 1.95
+safe owner passed, resized capacity 256 claim 129
+empty capacity 0 claim 64
+after Buffer::into_vec 0, after dropping Vec 0

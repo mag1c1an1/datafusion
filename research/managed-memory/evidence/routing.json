@@ -1,0 +1,104 @@
+[
+  {
+    "edges": 9620,
+    "input_pages": 5,
+    "limit": 5,
+    "max_live": 5,
+    "max_references": 5,
+    "outcomes": [
+      "cancel",
+      "complete"
+    ],
+    "shortest_peak": [
+      "grant and issue read",
+      "read page 1 for mask 1",
+      "send 1 to 0",
+      "grant and issue read",
+      "read page 2 for mask 1",
+      "start write 0",
+      "send 2 to 0",
+      "grant and issue read",
+      "read page 3 for mask 2",
+      "send 3 to 1",
+      "grant and issue read",
+      "read page 4 for mask 2",
+      "start write 1",
+      "send 4 to 1",
+      "grant and issue read"
+    ],
+    "shortest_refusal": [],
+    "split_only": false,
+    "states": 2617
+  },
+  {
+    "edges": 9520,
+    "input_pages": 5,
+    "limit": 4,
+    "max_live": 4,
+    "max_references": 5,
+    "outcomes": [
+      "cancel",
+      "complete",
+      "refused"
+    ],
+    "shortest_peak": [
+      "grant and issue read",
+      "read page 1 for mask 1",
+      "send 1 to 0",
+      "grant and issue read",
+      "read page 2 for mask 1",
+      "start write 0",
+      "send 2 to 0",
+      "grant and issue read",
+      "read page 3 for mask 2",
+      "send 3 to 1",
+      "grant and issue read"
+    ],
+    "shortest_refusal": [
+      "grant and issue read",
+      "read page 1 for mask 1",
+      "send 1 to 0",
+      "grant and issue read",
+      "read page 2 for mask 1",
+      "start write 0",
+      "send 2 to 0",
+      "grant and issue read",
+      "read page 3 for mask 2",
+      "send 3 to 1",
+      "grant and issue read",
+      "read page 4 for mask 2",
+      "start write 1",
+      "send 4 to 1",
+      "refuse and abort"
+    ],
+    "split_only": false,
+    "states": 2598
+  },
+  {
+    "edges": 955,
+    "input_pages": 5,
+    "limit": 5,
+    "max_live": 3,
+    "max_references": 5,
+    "outcomes": [
+      "cancel",
+      "complete"
+    ],
+    "shortest_peak": [
+      "grant and issue read",
+      "read page 1 for mask 3",
+      "send 1 to 0",
+      "send 1 to 1",
+      "grant and issue read",
+      "read page 2 for mask 3",
+      "start write 0",
+      "send 2 to 0",
+      "start write 1",
+      "send 2 to 1",
+      "grant and issue read"
+    ],
+    "shortest_refusal": [],
+    "split_only": true,
+    "states": 344
+  }
+]

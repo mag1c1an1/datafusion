@@ -1,0 +1,202 @@
+{
+  "collect": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 1,
+    "plan": "ProjectionExec: expr=[v@0 + 1 as w]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "query_max": 1,
+    "retained": true,
+    "sql": "SELECT v + 1 AS w FROM t"
+  },
+  "filter": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 1,
+    "plan": "FilterExec: v@0 % 2 = 0\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "query_max": 1,
+    "retained": false,
+    "sql": "SELECT v FROM t WHERE v % 2 = 0"
+  },
+  "group": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 67108864,
+    "plan": "ProjectionExec: expr=[k@0 as k, sum(t.v)@1 as s]\n  AggregateExec: mode=Single, gby=[k@0 as k], aggr=[sum(t.v)]\n    DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "query_max": 4194304,
+    "retained": true,
+    "sql": "SELECT k, sum(v) AS s FROM t GROUP BY k"
+  },
+  "group_deny": {
+    "batch_size": 1000,
+    "error": "Single hash aggregate cannot spill because temporary files are not enabled in the DiskManager\ncaused by\nResources exhausted: query limit exceeded: query 0 requested 16000 bytes with 24000 of 24576 bytes granted",
+    "input": 4000,
+    "limit": 8388608,
+    "plan": "ProjectionExec: expr=[k@0 as k, sum(t.v)@1 as s]\n  AggregateExec: mode=Single, gby=[k@0 as k], aggr=[sum(t.v)]\n    DataSourceExec: partitions=1, partition_sizes=[4]\n",
+    "query_max": 24576,
+    "retained": false,
+    "sql": "SELECT k, sum(v) AS s FROM t GROUP BY k"
+  },
+  "group_spill": {
+    "batch_size": 1000,
+    "error": null,
+    "input": 4000,
+    "limit": 8388608,
+    "plan": "ProjectionExec: expr=[k@0 as k, sum(t.v)@1 as s]\n  AggregateExec: mode=Single, gby=[k@0 as k], aggr=[sum(t.v)]\n    DataSourceExec: partitions=1, partition_sizes=[4]\n",
+    "query_max": 24576,
+    "retained": false,
+    "sql": "SELECT k, sum(v) AS s FROM t GROUP BY k"
+  },
+  "identity": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 1,
+    "plan": "DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "query_max": 1,
+    "retained": false,
+    "sql": "SELECT v FROM t"
+  },
+  "join": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 67108864,
+    "plan": "HashJoinExec: mode=CollectLeft, join_type=Inner, on=[(v@0, v@0)], projection=[v@0]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "query_max": 1,
+    "retained": false,
+    "sql": "SELECT a.v FROM t a JOIN t b ON a.v = b.v"
+  },
+  "legacy": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 67108864,
+    "plan": "ProjectionExec: expr=[k@0 as k, sum(t.v)@1 as s]\n  AggregateExec: mode=Single, gby=[k@0 as k], aggr=[sum(t.v)]\n    DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "query_max": null,
+    "retained": true,
+    "sql": "SELECT k, sum(v) AS s FROM t GROUP BY k"
+  },
+  "legacy_deny": {
+    "batch_size": 4096,
+    "error": "Single hash aggregate cannot spill because temporary files are not enabled in the DiskManager\ncaused by\nResources exhausted: Failed to allocate additional 226.8 KB for SingleHashAggregateStream[0] with 5.4 KB already allocated for this reservation - 58.6 KB remain available for the total memory pool: greedy(used: 5.4 KB, pool_size: 64.0 KB)",
+    "input": 65536,
+    "limit": 65536,
+    "plan": "ProjectionExec: expr=[k@0 as k, sum(t.v)@1 as s]\n  AggregateExec: mode=Single, gby=[k@0 as k], aggr=[sum(t.v)]\n    DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "query_max": null,
+    "retained": false,
+    "sql": "SELECT k, sum(v) AS s FROM t GROUP BY k"
+  },
+  "nlj_spill": {
+    "batch_size": 64,
+    "error": null,
+    "input": 256,
+    "limit": 64,
+    "plan": "ProjectionExec: expr=[v@0 as v, v@1 as rhs]\n  NestedLoopJoinExec: join_type=Left, filter=v@0 + v@1 = 42\n    DataSourceExec: partitions=1, partition_sizes=[4]\n    DataSourceExec: partitions=1, partition_sizes=[4]\n",
+    "query_max": 1,
+    "retained": false,
+    "sql": "SELECT a.v, b.v AS rhs FROM t a LEFT JOIN t b ON a.v + b.v = 42"
+  },
+  "parquet": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 1,
+    "plan": "DataSourceExec: file_groups={1 group: [[tmp/<temp>/in.parquet]]}, projection=[v], file_type=parquet\n",
+    "query_max": 1,
+    "retained": false,
+    "sql": "SELECT v FROM t"
+  },
+  "partitioned": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 67108864,
+    "plan": "ProjectionExec: expr=[k@0 as k, sum(t.v)@1 as s]\n  AggregateExec: mode=FinalPartitioned, gby=[k@0 as k], aggr=[sum(t.v)]\n    RepartitionExec: partitioning=Hash([k@0], 4), input_partitions=4\n      AggregateExec: mode=Partial, gby=[k@0 as k], aggr=[sum(t.v)]\n        DataSourceExec: partitions=4, partition_sizes=[4, 4, 4, 4]\n",
+    "query_max": 4194304,
+    "retained": true,
+    "sql": "SELECT k, sum(v) AS s FROM t GROUP BY k"
+  },
+  "project": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 1,
+    "plan": "ProjectionExec: expr=[v@0 + 1 as w]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "query_max": 1,
+    "retained": false,
+    "sql": "SELECT v + 1 AS w FROM t"
+  },
+  "shuffle": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 2097152,
+    "plan": "RepartitionExec: partitioning=Hash([k@0], 4), input_partitions=1\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "query_max": 1,
+    "retained": false,
+    "sql": "SELECT k, v FROM t"
+  },
+  "shuffle_spill": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 65536,
+    "plan": "RepartitionExec: partitioning=Hash([k@0], 4), input_partitions=1\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "query_max": 1,
+    "retained": false,
+    "sql": "SELECT k, v FROM t"
+  },
+  "sort": {
+    "batch_size": 2048,
+    "error": null,
+    "input": 262144,
+    "limit": 67108864,
+    "plan": "SortExec: expr=[v@0 DESC], preserve_partitioning=[false]\n  DataSourceExec: partitions=1, partition_sizes=[128]\n",
+    "query_max": 1,
+    "retained": false,
+    "sql": "SELECT v FROM t ORDER BY v DESC"
+  },
+  "sort_spill": {
+    "batch_size": 2048,
+    "error": null,
+    "input": 262144,
+    "limit": 1048576,
+    "plan": "SortExec: expr=[v@0 DESC], preserve_partitioning=[false]\n  DataSourceExec: partitions=1, partition_sizes=[128]\n",
+    "query_max": 1,
+    "retained": false,
+    "sql": "SELECT v FROM t ORDER BY v DESC"
+  },
+  "wide": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 1,
+    "plan": "ProjectionExec: expr=[repeat(x, v@0 % 2 + 1024) as w]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "query_max": 1,
+    "retained": false,
+    "sql": "SELECT repeat('x', v % 2 + 1024) AS w FROM t"
+  },
+  "wide_collect": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 1,
+    "plan": "ProjectionExec: expr=[repeat(x, v@0 % 2 + 1024) as w]\n  DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "query_max": 1,
+    "retained": true,
+    "sql": "SELECT repeat('x', v % 2 + 1024) AS w FROM t"
+  },
+  "window": {
+    "batch_size": 4096,
+    "error": null,
+    "input": 65536,
+    "limit": 1,
+    "plan": "ProjectionExec: expr=[v@0 as v, sum(t.v + Int64(1)) ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING@1 as s]\n  WindowAggExec: wdw=[sum(t.v + Int64(1)) ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING: Ok(Field { name: \"sum(t.v + Int64(1)) ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING\", data_type: Int64, nullable: true }), frame: WindowFrame { units: Rows, start_bound: Preceding(UInt64(NULL)), end_bound: Following(UInt64(NULL)), is_causal: false }]\n    DataSourceExec: partitions=1, partition_sizes=[16]\n",
+    "query_max": 1,
+    "retained": false,
+    "sql": "SELECT v, sum(v + 1) OVER () AS s FROM t"
+  }
+}
